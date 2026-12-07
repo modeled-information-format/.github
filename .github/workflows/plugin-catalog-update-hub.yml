@@ -53,7 +53,7 @@ jobs:
 
       - name: Mint installation token (enumerate accessible repos)
         id: token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.CATALOG_CLIENT_APP_ID }}
           private-key: ${{ secrets.CATALOG_CLIENT_APP_PRIVATE_KEY }}
@@ -122,7 +122,7 @@ jobs:
     steps:
       - name: Mint App token (scoped to this target repo)
         id: token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.CATALOG_CLIENT_APP_ID }}
           private-key: ${{ secrets.CATALOG_CLIENT_APP_PRIVATE_KEY }}
@@ -138,7 +138,7 @@ jobs:
       # this purpose.
       - name: Mint approval App token (scoped to this target repo)
         id: approve_token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.AUTOMERGE_CLIENT_APP_ID }}
           private-key: ${{ secrets.AUTOMERGE_CLIENT_APP_PRIVATE_KEY }}
