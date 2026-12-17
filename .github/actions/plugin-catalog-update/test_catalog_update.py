@@ -2,6 +2,8 @@
 """Unit tests for the pure (IO-free) parts of the catalog-updater engine."""
 
 import json
+import os
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -149,6 +151,81 @@ class RepinText(unittest.TestCase):
         src = json.loads(out)["plugins"][0]["source"]
         self.assertEqual(src["sha"], NEW_SHA)
         self.assertEqual(src["ref"], "v2")
+
+
+class RepinCompanion(unittest.TestCase):
+    """The Codex catalog moves with the Claude one, matched by source, not name."""
+
+    CODEX = json.dumps({
+        "name": "mp",
+        "plugins": [
+            {"name": "root", "source": {"source": "url", "url": "https://github.com/acme/suite.git",
+                                        "ref": "v1.0.0", "sha": OLD_SHA}},
+            {"name": "manifest-name", "source": {"source": "git-subdir", "url": "https://github.com/acme/suite.git",
+                                                 "path": "plugins/beta", "ref": "v1.0.0", "sha": OLD_SHA}},
+            {"name": "local", "source": {"source": "local", "path": "./plugins/local"}},
+        ],
+    }, indent=2) + "\n"
+
+    def pins(self, raw):
+        return [p["source"].get("sha") for p in json.loads(raw)["plugins"]]
+
+    def test_matches_by_repo_and_path_despite_different_name(self):
+        src = {"source": "git-subdir", "repo": "Acme/Suite", "subdir": "plugins/beta", "sha": OLD_SHA}
+        out = cu.repin_companion(self.CODEX, src, NEW_SHA, "v2.0.0")
+        self.assertEqual(self.pins(out), [OLD_SHA, NEW_SHA, None])
+        self.assertEqual(json.loads(out)["plugins"][1]["source"]["ref"], "v2.0.0")
+
+    def test_github_source_matches_url_source(self):
+        out = cu.repin_companion(self.CODEX, {"source": "github", "repo": "acme/suite"}, NEW_SHA, "v2.0.0")
+        self.assertEqual(self.pins(out), [NEW_SHA, OLD_SHA, None])
+
+    def test_lagging_companion_is_brought_level(self):
+        lagging = self.CODEX.replace(OLD_SHA, "3" * 40)
+        out = cu.repin_companion(lagging, {"source": "github", "repo": "acme/suite", "sha": OLD_SHA}, NEW_SHA, "v2.0.0")
+        self.assertEqual(self.pins(out)[0], NEW_SHA)
+
+    def test_missing_entry_raises(self):
+        with self.assertRaises(ValueError):
+            cu.repin_companion(self.CODEX, {"source": "github", "repo": "acme/other"}, NEW_SHA, "v2.0.0")
+
+
+class ModeUpdateFiles(unittest.TestCase):
+    """mode_update hands open_pr every catalog the marketplace carries."""
+
+    def run_update(self, codex):
+        claude = json.dumps({"plugins": [{"name": "root", "source": {
+            "source": "github", "repo": "acme/suite", "ref": "v1.0.0", "sha": OLD_SHA}}]}, indent=2)
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            os.chdir(d)
+            try:
+                with open("mp.json", "w", encoding="utf-8") as fh:
+                    fh.write(claude)
+                if codex:
+                    os.makedirs(os.path.dirname(cu.CODEX_MARKETPLACE))
+                    with open(cu.CODEX_MARKETPLACE, "w", encoding="utf-8") as fh:
+                        fh.write(codex)
+                with patch.object(cu, "latest_release", return_value={"tag_name": "v2.0.0"}), \
+                     patch.object(cu, "tag_to_commit_sha", return_value=NEW_SHA), \
+                     patch.object(cu, "verify_release", return_value={"ok": True, "checks": []}), \
+                     patch.object(cu, "open_pr") as opened:
+                    self.assertEqual(cu.mode_update("o/mp", "mp.json", [], False), 0)
+            finally:
+                os.chdir(cwd)
+        return opened
+
+    def test_both_catalogs_in_one_pr(self):
+        files = self.run_update(RepinCompanion.CODEX).call_args.args[2]
+        self.assertEqual(set(files), {"mp.json", cu.CODEX_MARKETPLACE})
+        for text in files.values():
+            self.assertEqual(json.loads(text)["plugins"][0]["source"]["sha"], NEW_SHA)
+
+    def test_claude_only_marketplace_unchanged(self):
+        self.assertEqual(set(self.run_update(None).call_args.args[2]), {"mp.json"})
+
+    def test_codex_catalog_missing_the_plugin_opens_nothing(self):
+        self.run_update('{"plugins": []}').assert_not_called()
 
 
 class BranchSlug(unittest.TestCase):

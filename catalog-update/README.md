@@ -42,7 +42,10 @@ Opt out by uninstalling the App, or by adding the `owner/repo` to
    Only a release whose **every** required predicate verifies advances; a release
    that fails is skipped and logged, never re-pinned.
 4. **Re-pin** `source.sha` + `source.ref` (surgical text edit — formatting
-   preserved).
+   preserved). If the repo also carries a Codex catalog
+   (`.agents/plugins/marketplace.json`), the entry with the same source repo and
+   path is re-pinned in the same commit. An entry missing from that catalog stops
+   the re-pin for that plugin, with a warning in the run log.
 5. **Open an auto-merge PR** in the target repo (`deps/external-plugin/<name>`)
    with the full attestation evidence in the body.
 

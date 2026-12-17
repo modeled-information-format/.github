@@ -45,6 +45,10 @@ DEFAULT_PREDICATES = "https://slsa.dev/provenance/v1"
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
+# Codex reads its own catalog. When a marketplace carries one, each re-pin moves
+# it in the SAME commit, so the two catalogs never pin different commits.
+CODEX_MARKETPLACE = ".agents/plugins/marketplace.json"
+
 
 # --------------------------------------------------------------------------- #
 # gh / shell helpers
@@ -222,6 +226,33 @@ def repin_text(raw: str, plugin_name: str, old_sha: str, new_sha: str, new_ref: 
             segment = segment[:pos] + f'"ref": "{new_ref}", ' + segment[pos:]
 
     return raw[:seg_start] + segment + raw[seg_end:]
+
+
+def source_path(src: dict) -> str:
+    """Subdirectory holding the plugin ('' for the repo root)."""
+    path = (src.get("subdir") or src.get("path") or "").strip().strip("/").removeprefix("./")
+    return "" if path == "." else path
+
+
+def repin_companion(raw: str, src: dict, new_sha: str, new_ref: str) -> str:
+    """Re-pin the entry for the same plugin in a second catalog (Codex's).
+
+    Matched by source repo + subdirectory, NOT by name: Codex requires the entry
+    name to equal the plugin manifest's name, so the two catalogs may list one
+    plugin under different names. The companion's own current sha is what gets
+    replaced, so a catalog that had fallen behind is brought level.
+    Raises ValueError when the companion has no entry for this source. Pure.
+    """
+    want = (source_repo(src).casefold(), source_path(src))
+    matches = [
+        p for _, p in external_entries(json.loads(raw))
+        if (source_repo(p["source"]).casefold(), source_path(p["source"])) == want
+    ]
+    if not matches:
+        raise ValueError(f"no entry for {want[0]} (path {want[1] or '.'!r}) in {CODEX_MARKETPLACE}")
+    for p in matches:
+        raw = repin_text(raw, p["name"], str(p["source"].get("sha", "")), new_sha, new_ref)
+    return raw
 
 
 # --------------------------------------------------------------------------- #
@@ -488,9 +519,11 @@ def approve_pr(repo: str, num: str, approve_token: str) -> bool:
     return res.returncode == 0
 
 
-def open_pr(repo: str, plugin_name: str, new_text: str, marketplace_path: str,
+def open_pr(repo: str, plugin_name: str, files: dict[str, str],
             new_ref: str, body: str, approve_token: str | None = None) -> None:
     """Branch, commit the single-entry re-pin, push, open PR, enable auto-merge.
+
+    `files` maps each catalog path to its new text; all land in one commit.
 
     `approve_token`, when given, is a DIFFERENT identity's token (the org
     automerge App — the same one reusable-dependabot-automerge.yml uses,
@@ -507,9 +540,10 @@ def open_pr(repo: str, plugin_name: str, new_text: str, marketplace_path: str,
     branch = f"deps/external-plugin/{branch_slug(plugin_name)}"
     base = default_branch(repo)
     git("switch", "-C", branch, f"origin/{base}")
-    with open(marketplace_path, "w", encoding="utf-8") as fh:
-        fh.write(new_text)
-    git("add", marketplace_path)
+    for path, text in files.items():
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    git("add", *files)
     git("commit", "-m", f"chore(catalog): re-pin {plugin_name} to {new_ref}")
     # The branch namespace is bot-exclusive and the content is deterministic, so a
     # plain --force is correct. --force-with-lease would refuse on a re-run: the
@@ -557,6 +591,10 @@ def mode_update(repo: str, marketplace_path: str, predicates: list[tuple[str, st
     if not entries:
         log_notice(f"{repo}: no external plugin entries — nothing to update")
         return 0
+    codex_raw = None
+    if os.path.isfile(CODEX_MARKETPLACE):
+        with open(CODEX_MARKETPLACE, encoding="utf-8") as fh:
+            codex_raw = fh.read()
 
     for _, plugin in entries:
         name = plugin.get("name", "?")
@@ -589,14 +627,16 @@ def mode_update(repo: str, marketplace_path: str, predicates: list[tuple[str, st
                 )
                 continue
 
-            new_text = repin_text(raw, name, old_sha, new_sha, tag)
+            files = {marketplace_path: repin_text(raw, name, old_sha, new_sha, tag)}
+            if codex_raw is not None:
+                files[CODEX_MARKETPLACE] = repin_companion(codex_raw, src, new_sha, tag)
             body = render_pr_body(name, src_repo, old_ref, tag, old_sha, new_sha, release, evidence)
             print(f"=== {name}: {old_ref} ({old_sha[:12]}) -> {tag} ({new_sha[:12]}) — VERIFIED ===")
             if dry_run:
                 print(body)
                 log_notice(f"[dry-run] would open auto-merge PR for {name}")
                 continue
-            open_pr(repo, name, new_text, marketplace_path, tag, body, approve_token)
+            open_pr(repo, name, files, tag, body, approve_token)
         except Exception as exc:  # noqa: BLE001 - isolate per-entry failures
             log_warning(f"{name}: update failed ({exc}) — skipping this entry")
     return 0
