@@ -240,7 +240,8 @@ def repin_companion(raw: str, src: dict, new_sha: str, new_ref: str) -> str:
     Matched by source repo + subdirectory, NOT by name: Codex requires the entry
     name to equal the plugin manifest's name, so the two catalogs may list one
     plugin under different names. The companion's own current sha is what gets
-    replaced, so a catalog that had fallen behind is brought level.
+    replaced, so a catalog that had fallen behind is brought level the next time
+    the primary catalog's pin moves.
     Raises ValueError when the companion has no entry for this source. Pure.
     """
     want = (source_repo(src).casefold(), source_path(src))
