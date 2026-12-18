@@ -61,7 +61,10 @@ real settings.
 ### `catalog` — marketplace catalog updates
 
 Re-pins external plugin entries in the Claude Code plugin marketplace catalog to
-their latest attested release and opens auto-merge PRs.
+their latest attested release and opens auto-merge PRs. It also opens the PR that
+re-vendors the mif-docs skills in `mif-rs` at the latest attested
+`mif-docs-plugin` release (`mif-rs/.github/workflows/vendor-skills.yml`), which
+mints a token narrowed to contents and pull requests.
 
 | Permission | Level |
 | --- | --- |
