@@ -10,6 +10,9 @@ updates:
       - "area/ci"
     commit-message:
       prefix: "ci"
+    # Held majors and 0.x minors must not use up the limit (default 5) and stop
+    # the auto-merged groups from being opened.
+    open-pull-requests-limit: 10
     # A few grouped PRs per week, not one per action. Majors are left out of the
     # groups on purpose: each arrives alone and waits for a person. Patch and
     # minor are separate groups because auto-merge holds a 0.x minor (0.43 to
@@ -24,6 +27,16 @@ updates:
       org-pins:
         patterns:
           - "modeled-information-format/*"
+      # 0.x minors (0.24 to 0.25) are breaking and wait for a person. Their own
+      # group keeps them from holding the other minors. Add an action here
+      # while its version starts with 0.
+      actions-0x:
+        patterns:
+          - "anchore/sbom-action"
+          - "aquasecurity/trivy-action"
+          - "zaproxy/action-full-scan"
+        update-types:
+          - "minor"
       actions-patch:
         patterns:
           - "*"

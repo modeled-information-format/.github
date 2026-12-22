@@ -13,4 +13,4 @@ jobs:
     name: actionlint
     permissions:
       contents: read
-    uses: modeled-information-format/.github/.github/workflows/reusable-actionlint.yml@4aaad9f21fff4a06394499f56a1f12c27ebd2083
+    uses: modeled-information-format/.github/.github/workflows/reusable-actionlint.yml@16765ca4687425bc7c846e9a4e774511a56c657e

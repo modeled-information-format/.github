@@ -76,7 +76,9 @@ the code that holds the key.
 A `push`, `schedule` or `workflow_dispatch` run has neither problem: it reads the
 ordinary Actions secret `AUTOMERGE_CLIENT_APP_PRIVATE_KEY`, and the job runs only
 on the default branch, so it always runs the workflow as it is on `main` (a
-manual run started from another branch is skipped). The cost is a delay: a new Dependabot PR is
+manual run started from another branch is skipped). A scheduled event carries
+no repository details, so the workflow reads the default branch from the API
+and never from `github.event.repository`. The cost is a delay: a new Dependabot PR is
 approved within 15 minutes, not at once.
 
 ### How a PR is judged
@@ -190,6 +192,9 @@ arrives per week instead of one per dependency:
         patterns: ["github/codeql-action/*"]   # so init/analyze/upload-sarif move together
       org-pins:                      # github-actions only
         patterns: ["modeled-information-format/*"]
+      actions-0x:                    # this ecosystem's 0.x dependencies, minors only
+        patterns: ["anchore/sbom-action"]
+        update-types: ["minor"]
       actions-patch:                 # or npm-patch / cargo-patch / pip-patch
         patterns: ["*"]
         exclude-patterns: ["modeled-information-format/*"]
@@ -203,7 +208,13 @@ arrives per week instead of one per dependency:
 Patch and minor are separate groups on purpose. Dependabot labels `0.43` to
 `0.44` as minor, and this workflow holds it for a person as a breaking change.
 In one shared group that single bump would hold every patch in the same PR; in
-its own group the patch PR still merges unattended.
+its own group the patch PR still merges unattended. For the same reason the
+0.x dependencies of an ecosystem get their own minor group (`*-0x`), listed
+first: their minors then arrive together and wait for a person, without holding
+the other minors. Add a dependency to it while its version starts with 0.
+
+Set `open-pull-requests-limit: 10`. Held majors and 0.x minors stay open, and at
+the default limit of 5 they could stop the auto-merged groups from being opened.
 
 Majors are left out of the groups on purpose: each arrives as its own PR and
 waits for a person, without holding the grouped PR back. The exception is a set
