@@ -197,6 +197,13 @@ jobs:
           #     to B" line for that dependency, and only when B is the listed
           #     version. Without a type the PR waits for a person.
           #
+          #     An image pinned by tag AND digest (rust:1.100-slim@sha256:...) is
+          #     listed with its tag as the version and no type when only the
+          #     digest moves. In the docker ecosystem such an entry is a digest
+          #     bump when the message has exactly one line for it and that line
+          #     goes from one hash to another. A change of tag reads "from
+          #     1.99-slim to 1.100-slim", which check (b) holds.
+          #
           # (b) Every "from A to B" line of the message, whatever the list says.
           #     The list and the text can disagree (Dependabot does not rewrite
           #     the list when it updates a grouped PR in place); the larger change
@@ -232,6 +239,9 @@ jobs:
                 | select(.line | contains("`" + $n + "`") or contains(" " + $n + " "))
                 | select(.b == $v) | word(.a; .b) ] | unique ) as $w
             | if ($w | length) == 1 then "semver-" + $w[0] else "" end;
+          def digest_only($n):
+            [ version_lines[] | select(.line | contains("`" + $n + "`")) ] as $l
+            | ($l | length) == 1 and $l[0].ka == "hash" and $l[0].kb == "hash";
           def allowed_word: . as $w | ($allowed | contains(" \($w) "));
           ( .[]
             | (."dependency-name" // "") as $n
@@ -243,6 +253,8 @@ jobs:
                 if $unversioned == "all" or ($unversioned == "org" and ($n | startswith($org)))
                 then empty
                 else "\($n): SHA re-pin (unversioned is \($unversioned))" end
+              elif $t == "" and $eco == "docker" and digest_only($n) then
+                if $digests == "true" then empty else "\($n): image digest bump" end
               elif $t == "" then
                 "\($n): no semver update type"
               else
