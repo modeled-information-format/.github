@@ -120,8 +120,9 @@ evidence for each open Dependabot PR:
      dependencies (`unversioned`);
    - new version is a sha256 digest in the docker ecosystem: allowed (`digests`);
    - an image pinned by tag and digest, listed with its tag and no update type:
-     a digest bump (`digests`) when the message has exactly one line for it,
-     from one hash to another; a change of tag is held;
+     a digest bump (`digests`) when every message line that names it goes from
+     one backticked 7-character digest to another and they all agree; a change
+     of tag is held, a date tag included;
    - otherwise the `update-type` must be in `update-types`. When Dependabot omits
      the type (requirement updates, indirect security updates), it is worked out
      from the "from A to B" line for that dependency in the same signed message.
