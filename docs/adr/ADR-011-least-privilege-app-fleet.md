@@ -337,7 +337,7 @@ on the repos in its `install_on` list.
 | Five least-privilege apps declared with per-role permissions, installs, and consumers | `auth/apps.json` | apps.* | compliant |
 | Naming scheme `<ROLE>_CLIENT_APP_ID` / `_PRIVATE_KEY` enforced by the jq gate (role match, uniqueness, SHA pin) | `.github/workflows/app-manifest-validate.yml` | run step | compliant |
 | Scorecard mints the `ci` App via client-id, gated on the public variable, fail-soft | `.github/workflows/reusable-scorecard.yml` | L75-L82 | compliant |
-| Dependabot auto-merge mints the `automerge` App via client-id | `.github/workflows/reusable-dependabot-automerge.yml` | L321-L332 | compliant |
+| Dependabot auto-merge mints the `automerge` App via client-id | `.github/workflows/reusable-dependabot-automerge.yml` | L399-L409, L512-L523 | compliant |
 | Catalog hub mints the `catalog` App via client-id + private key | `.github/workflows/plugin-catalog-update-hub.yml` | L46-L50, L111-L116 | compliant |
 | Provisioning is pending the maintainer creating the five Apps and setting the ten credentials | (org settings) | — | pending |
 

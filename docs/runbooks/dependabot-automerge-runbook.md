@@ -52,7 +52,8 @@ each push to `main`, every 15 minutes, and on demand.
 | Approver | **org automerge App** | Dependabot can't approve its own PR; the App's review satisfies the required 1 review. A merge that follows an App approval also triggers the `push` workflows on `main`. |
 | Approval | reviews API with `commit_id` | The approval names the commit that was judged. The head is read before and after; if the branch moved, the approval is withdrawn and the PR disarmed. |
 | Merge | `gh pr merge --auto --squash --match-head-commit` | Waits for required checks + up-to-date branch, then merges. |
-| Disarm | `gh pr merge --disable-auto` | An armed, unapproved PR that is not allowed (Dependabot added a major to a group) is disarmed, so it cannot merge on an old decision. |
+| Disarm | `gh pr merge --disable-auto` | A PR this App armed that is no longer allowed (Dependabot added a major to a group) is disarmed, so it cannot merge on an old decision. A PR a person armed is left alone. |
+| Hold | "Request changes" review | The job leaves a PR alone, entirely, while a reviewer's change request stands. That is how a person holds an allowed PR. |
 | Refresh | one PR per run | An allowed, approved, armed PR that is behind `main` is updated and re-approved, least recently updated first. The merge that follows starts the job again, so a queue drains one PR at a time. |
 
 ### The trigger — never a pull-request event
@@ -73,47 +74,65 @@ time, and such a run takes its workflow file from the PR, so a PR could change
 the code that holds the key.
 
 A `push`, `schedule` or `workflow_dispatch` run has neither problem: it reads the
-ordinary Actions secret `AUTOMERGE_CLIENT_APP_PRIVATE_KEY`, and it always runs
-the workflow as it is on `main`. The cost is a delay: a new Dependabot PR is
+ordinary Actions secret `AUTOMERGE_CLIENT_APP_PRIVATE_KEY`, and the job runs only
+on the default branch, so it always runs the workflow as it is on `main` (a
+manual run started from another branch is skipped). The cost is a delay: a new Dependabot PR is
 approved within 15 minutes, not at once.
 
 ### How a PR is judged
 
 The job does not need the PR event to know what a PR changes. A planning step,
-which runs with the read-only token and no secret, reads the PR's commits:
+which runs with the read-only token and no secret, gathers three kinds of
+evidence for each open Dependabot PR:
 
-- The **first commit** must be authored by `dependabot[bot]`, committed by
-  GitHub's `web-flow`, and carry a signature GitHub verified. Anyone who can push
-  can write Dependabot's name on a commit; nobody but GitHub can sign it.
-- **Every later commit** must be a branch update: GitHub's signed merge of `main`
-  into the commit before it, whose second parent is already on `main`. The write
-  step further requires that this App made it. A person who resolves a conflict
-  in the web editor also produces a GitHub-signed merge, with content nobody
-  reviewed; such a PR is left for a person.
-- The first commit's message ends with Dependabot's machine-readable list of
-  updated dependencies. Each entry is checked:
-  - new version is a 40-character SHA: a re-pin, allowed for this org's own
-    dependencies (`unversioned`);
-  - new version is a sha256 digest in the docker ecosystem: allowed (`digests`);
-  - otherwise the `update-type` must be in `update-types`. When Dependabot omits
-    the type (requirement updates, indirect security updates), it is worked out
-    from the "from A to B" versions in the same signed message, and only when
-    both are plain `X.Y.Z`. If that fails, the PR waits for a person.
+1. **Who pushed.** Every push to the PR's branch, from the repository activity
+   log, must have come from Dependabot or from this App. A GitHub-signed commit
+   carrying Dependabot's name can also be made by a person (squash-merging a
+   Dependabot PR into a scratch branch produces one), but putting it on a
+   Dependabot branch takes a push, and the log names who pushed.
+2. **The commits.** The first commit must be authored by `dependabot[bot]`,
+   committed by GitHub's `web-flow`, and carry a signature GitHub verified. Every
+   later commit must be a branch update: GitHub's signed merge of `main` into the
+   commit before it, whose second parent is already on `main`, made by this App.
+   A person who resolves a conflict in the web editor also produces a
+   GitHub-signed merge, with content nobody reviewed; such a PR is left for a
+   person.
+3. **What it updates.** The first commit's message ends with Dependabot's
+   machine-readable list of updated dependencies. Each entry is checked:
+   - new version is a 40-character SHA: a re-pin, allowed for this org's own
+     dependencies (`unversioned`);
+   - new version is a sha256 digest in the docker ecosystem: allowed (`digests`);
+   - otherwise the `update-type` must be in `update-types`. When Dependabot omits
+     the type (requirement updates, indirect security updates), it is worked out
+     from the "from A to B" line for that dependency in the same signed message.
 
-Anything the planner cannot read counts as "not allowed".
+   Separately, every "from A to B" line in the message with plain `X.Y.Z`
+   versions must itself be an allowed change. The list and the text can disagree
+   when Dependabot updates a grouped PR in place; the larger change decides.
+
+Anything the planner cannot read counts as "not allowed", and the PR waits for a
+person.
+
+An approval counts only if it names the PR's current head commit.
 
 **Security.** The job never checks out or executes repository or PR code. Do not
 add a `checkout` to this workflow.
 
-- The App key is loaded only when the planning step found work, and every token
-  is narrowed with `permission-*` inputs. The catalog hub's approval token, minted
-  from the same App, cannot write contents or workflow files.
-- An approval is bound to one commit. Branch protection dismisses a review on any
-  later push, so an approval never carries over to a commit that was not judged.
-  This depends on `dismiss_stale_reviews` being on (the org standard in
-  `branch-protection.sh`). Do not roll the workflow out to a repo without it.
-- A PR's content can never change the workflow that judges it: the workflow runs
-  from `main`.
+- The App key is loaded only when the planning step found work. Two tokens are
+  minted, each narrowed with `permission-*` inputs: one to approve and arm, and
+  a second, the only one that may write workflow files, only when a branch
+  update is about to happen. The catalog hub's approval token, minted from the
+  same App, cannot write contents or workflow files.
+- An approval is bound to one commit. The head is read before and after; if the
+  branch moved, the approval is withdrawn.
+- A PR's content can never change the workflow that judges it: the job runs only
+  on the default branch.
+- **The repo must require a review and dismiss stale reviews** (the org standard
+  in `branch-protection.sh`). With no required review the job does nothing: an
+  approval would mean nothing, and nothing would stop a later push from merging
+  unjudged. Without stale-review dismissal, a push between two runs could merge
+  on an old approval; the job cannot read branch protection to check this, so do
+  not roll the workflow out to a repo without it.
 
 **Accepted risks.** These come from the design and are not fixed by it:
 
@@ -200,8 +219,9 @@ gh pr view <num> --repo <owner/repo> --json reviewDecision,autoMergeRequest \
   --jq '{review: .reviewDecision, autoMerge: (.autoMergeRequest != null)}'
 ```
 
-The planning step prints one line per PR: `allowed; plan: approve`, or
-`not auto-merged; these updates need a person: <name>: major`. A `startup_failure`
+The planning step prints one line per PR that needs attention: `allowed; plan:
+approve`, or `not auto-merged; these updates need a person: <name>: major`. A PR
+that is already approved, armed and up to date prints nothing. A `startup_failure`
 on the run list means a blocked trigger.
 
 ## Scope & exclusions

@@ -10,8 +10,8 @@ name: Dependabot auto-merge
 "on":
   # Deliberately no pull_request trigger. GitHub blocks pull_request_target on
   # public repositories, and a pull_request run that Dependabot triggers cannot
-  # read the Actions secret. These three events can, and they always run the
-  # workflow from main, never from a PR.
+  # read the Actions secret. These three events can, and the job runs only on
+  # main, so it never runs a PR's or another branch's copy of the workflow.
   push:
     branches: [main]
   schedule:
