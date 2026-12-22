@@ -144,6 +144,10 @@ jobs:
           private-key: ${{ secrets.AUTOMERGE_CLIENT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ matrix.name }}
+          # Approval only. Narrowed on purpose: the App also holds
+          # contents:write and workflows:write, which this step must not receive.
+          permission-contents: read
+          permission-pull-requests: write
 
       - name: Checkout target marketplace
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0

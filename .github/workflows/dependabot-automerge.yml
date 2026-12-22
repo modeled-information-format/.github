@@ -14,17 +14,19 @@ on:
     types: [opened, synchronize, reopened]
   push:
     branches: [main]
+  # The refresh job also runs on a timer: a push run cannot see a PR whose checks
+  # are still running, and nothing else would look again.
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
 
-# Read-only. `checks` and `statuses` let the refresh job see which PRs are green.
 permissions:
   contents: read
   pull-requests: read
-  checks: read
-  statuses: read
 
 jobs:
   automerge:
-    if: ${{ github.event_name == 'push' || github.event.pull_request.user.login == 'dependabot[bot]' }}
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.user.login == 'dependabot[bot]' }}
     uses: ./.github/workflows/reusable-dependabot-automerge.yml
     secrets:
       app-private-key: ${{ secrets.AUTOMERGE_CLIENT_APP_PRIVATE_KEY }}

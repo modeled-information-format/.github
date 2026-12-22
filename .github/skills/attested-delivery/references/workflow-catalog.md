@@ -81,13 +81,15 @@ because Dependabot cannot approve its own PR.
   is in `vars.AUTOMERGE_CLIENT_APP_ID`). It must exist under the same name,
   `AUTOMERGE_CLIENT_APP_PRIVATE_KEY`, in **both** the org Dependabot secrets and
   the org Actions secrets. **Outputs:** none.
-- **Permissions:** `contents: read`, `pull-requests: read`, `checks: read`,
-  `statuses: read` (writes use the minted App token, not `GITHUB_TOKEN`).
+- **Permissions:** `contents: read`, `pull-requests: read` (writes use the
+  minted App token, narrowed per job, not `GITHUB_TOKEN`).
 - **Jobs:** `automerge` (on `pull_request`, Dependabot's own pushes only;
   approves the examined commit, or disarms auto-merge when not allowed) and
-  `refresh` (on `push` to the default branch: updates and re-approves one
-  approved, armed, green, behind Dependabot PR).
-- **Trigger:** callers use `pull_request` and `push` to the default branch.
+  `refresh` (on `push` to the default branch, hourly `schedule` and
+  `workflow_dispatch`: updates and re-approves one approved, armed, behind
+  Dependabot PR, and repairs one left half done).
+- **Trigger:** callers use `pull_request`, `push` to the default branch, an
+  hourly `schedule` and `workflow_dispatch`.
   Never `pull_request_target`: GitHub blocks it on public repositories by
   default, and the run ends in `startup_failure`. Neither job checks out code.
 - **Allow-list:** `dependabot/fetch-metadata@*` (already listed); `actions/create-github-app-token`.
