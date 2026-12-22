@@ -65,7 +65,7 @@ jobs:
       IMAGE_REF: "${{ inputs.image-name }}@${{ inputs.image-digest }}"
     steps:
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
           cosign-release: ${{ inputs.cosign-version }}
 
@@ -118,7 +118,7 @@ jobs:
       # --- Grype vulnerability scan, attested as an OCI referrer ---
       - name: Grype vulnerability scan
         if: ${{ inputs.vuln-scan }}
-        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2  # v7.4.0
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
         id: grype
         with:
           image: ${{ env.IMAGE_REF }}
