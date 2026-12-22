@@ -30,7 +30,8 @@ name: Reusable / Dependabot auto-merge
 # and calls `gh`.
 #
 # REQUIRES branch protection on the default branch with at least one required
-# review and "dismiss stale reviews" on. In a repo with no required review the
+# review, "dismiss stale reviews" on, and at least one required status check. In
+# a repo with no required review, or a PR with no required check reported, the
 # job does nothing.
 
 on:
@@ -229,7 +230,8 @@ jobs:
           JQ
 
           # State of the REQUIRED checks on a PR's head commit: ok | pending |
-          # failed:<names> | unknown. Optional checks are not consulted.
+          # failed:<names> | none (no required check has reported) | unknown.
+          # Optional checks are not consulted.
           cat >checks.jq <<'JQ'
           [ .data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]?
             | select(.isRequired == true)
@@ -244,7 +246,8 @@ jobs:
                           elif .state == "SUCCESS" then "ok"
                           else "failed" end) }
               end ]
-          | if any(.state == "failed") then
+          | if length == 0 then "none"
+            elif any(.state == "failed") then
               "failed:" + ([ .[] | select(.state == "failed") | .name ] | unique | join(","))
             elif any(.state == "pending") then "pending"
             else "ok" end
@@ -315,15 +318,22 @@ jobs:
 
             # Approved means: an approval that names the CURRENT head commit. An
             # older approval that a later push did not dismiss does not count.
+            if ! pages="$(retry gh api --paginate --slurp "repos/$REPO/pulls/$number/reviews")"; then
+              echo "::warning::#$number: could not read its reviews; skipped this run."
+              continue
+            fi
             approved=false
             if [[ "$decision" == "APPROVED" ]]; then
-              if ! pages="$(retry gh api --paginate --slurp "repos/$REPO/pulls/$number/reviews")"; then
-                echo "::warning::#$number: could not read its reviews; skipped this run."
-                continue
-              fi
               approved="$(jq -r --arg head "$head" '
                 [ .[][] | select(.state == "APPROVED" and .commit_id == $head) ] | length > 0' <<<"$pages")"
             fi
+            # A bot's approval already on this commit. Where one approval does not
+            # satisfy the review rule (two required, or a code owner), the decision
+            # stays REVIEW_REQUIRED; approving again on every run would only add
+            # noise.
+            bot_approved="$(jq -r --arg head "$head" '
+              [ .[][] | select(.state == "APPROVED" and .commit_id == $head and .user.type == "Bot") ]
+              | length > 0' <<<"$pages")"
             if [[ "$approved" == "true" && "$armed" == "true" && "$behind" == "0" ]]; then
               # Approved, armed, up to date: GitHub merges it when checks pass.
               state="$(required_checks "$number")"
@@ -448,17 +458,23 @@ jobs:
               continue
             fi
 
+            # Required checks are what stands between an approval and a merge.
+            # With none reported on the head commit, GitHub would merge the PR the
+            # moment it is approved, whatever CI says. Wait; and a repository
+            # with no required checks at all is not supported.
+            state="$(required_checks "$number")"
+            if [[ "$state" == "none" || "$state" == "unknown" ]]; then
+              echo "#$number: allowed, but no required check has reported on its head commit ($state); waiting. If $BASE has no required status checks, auto-merge by this workflow is not supported here (see the runbook)."
+              continue
+            fi
             # A behind PR whose required checks already failed is not refreshed:
             # another CI run would fail the same way. It needs a person.
-            if [[ "$behind" == "1" ]]; then
-              state="$(required_checks "$number")"
-              if [[ "$state" == failed:* ]]; then
-                echo "::warning::#$number: behind $BASE and a required check failed (${state#failed:}); not updating it. It needs a person."
-                behind=0
-              fi
+            if [[ "$behind" == "1" && "$state" == failed:* ]]; then
+              echo "::warning::#$number: behind $BASE and a required check failed (${state#failed:}); not updating it. It needs a person."
+              behind=0
             fi
 
-            if [[ "$approved" != "true" ]]; then action=approve
+            if [[ "$approved" != "true" && "$bot_approved" != "true" ]]; then action=approve
             elif [[ "$armed" != "true" ]]; then action=arm
             elif [[ "$behind" == "1" ]]; then action=update
             else continue

@@ -120,7 +120,9 @@ evidence for each open Dependabot PR:
 Anything the planner cannot read counts as "not allowed", and the PR waits for a
 person.
 
-An approval counts only if it names the PR's current head commit.
+An approval counts only if it names the PR's current head commit. Where one
+approval does not satisfy the review rule (two required, or a code owner), the
+job approves once per head commit and then waits for the people.
 
 **Required checks.** The planner reads the state of each PR's *required* checks
 (optional checks are not consulted):
@@ -146,6 +148,9 @@ add a `checkout` to this workflow.
   disarmed.
 - A PR's content can never change the workflow that judges it: the job runs only
   on the default branch.
+- **The repo must require at least one status check.** A PR with no required
+  check reported on its head commit is not approved: with nothing required,
+  GitHub would merge it the moment it is approved, whatever CI says.
 - **The repo must require a review and dismiss stale reviews** (the org standard
   in `branch-protection.sh`). With no required review the job does nothing: an
   approval would mean nothing, and nothing would stop a later push from merging
@@ -185,11 +190,20 @@ arrives per week instead of one per dependency:
         patterns: ["github/codeql-action/*"]   # so init/analyze/upload-sarif move together
       org-pins:                      # github-actions only
         patterns: ["modeled-information-format/*"]
-      actions:                       # or npm / cargo / pip
+      actions-patch:                 # or npm-patch / cargo-patch / pip-patch
         patterns: ["*"]
         exclude-patterns: ["modeled-information-format/*"]
-        update-types: ["minor", "patch"]
+        update-types: ["patch"]
+      actions-minor:
+        patterns: ["*"]
+        exclude-patterns: ["modeled-information-format/*"]
+        update-types: ["minor"]
 ```
+
+Patch and minor are separate groups on purpose. Dependabot labels `0.43` to
+`0.44` as minor, and this workflow holds it for a person as a breaking change.
+In one shared group that single bump would hold every patch in the same PR; in
+its own group the patch PR still merges unattended.
 
 Majors are left out of the groups on purpose: each arrives as its own PR and
 waits for a person, without holding the grouped PR back. The exception is a set
@@ -206,7 +220,7 @@ group wins).
 #        push: { branches: [main] }
 #        schedule: [{ cron: '<0-14>-59/15 * * * *' }]
 #        workflow_dispatch:
-#      permissions: { contents: read, pull-requests: read }
+#      permissions: { contents: read, pull-requests: read, checks: read, statuses: read }
 #      jobs.automerge:
 #        uses: modeled-information-format/.github/.github/workflows/reusable-dependabot-automerge.yml@<sha>
 #        secrets: { app-private-key: ${{ secrets.AUTOMERGE_CLIENT_APP_PRIVATE_KEY }} }
