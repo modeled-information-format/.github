@@ -86,7 +86,7 @@ jobs:
     if: >-
       ${{ github.event_name == 'schedule'
           || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-              && github.ref_name == github.event.repository.default_branch) }}
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
     runs-on: ubuntu-latest
     concurrency:
       group: dependabot-automerge-${{ github.repository }}
@@ -139,8 +139,9 @@ jobs:
             echo "base=$BASE"
             echo "repo-name=${REPO#*/}"
           } >>"$GITHUB_OUTPUT"
-          if [[ "$GITHUB_REF_NAME" != "$BASE" ]]; then
-            echo "This run is on '$GITHUB_REF_NAME', not the default branch '$BASE'; nothing is done."
+          # The full ref: a tag named like the default branch must not pass.
+          if [[ "$GITHUB_REF" != "refs/heads/$BASE" ]]; then
+            echo "This run is on '$GITHUB_REF', not the default branch 'refs/heads/$BASE'; nothing is done."
             echo "work=0" >>"$GITHUB_OUTPUT"
             exit 0
           fi
