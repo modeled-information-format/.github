@@ -10,13 +10,6 @@ updates:
       - "area/ci"
     commit-message:
       prefix: "ci"
-    # These two actions run in the Dependabot auto-merge job, where a Dependabot
-    # PR's own copy of the workflow runs with the automerge App key before anyone
-    # reviews it. Bump them by hand, in a PR a person opens: that job does not run
-    # on a person's PR. See docs/runbooks/dependabot-automerge-runbook.md.
-    ignore:
-      - dependency-name: "dependabot/fetch-metadata"
-      - dependency-name: "actions/create-github-app-token"
     # One PR per week, not one per action. Auto-merge then has a single PR to
     # approve, so nothing queues behind the strict up-to-date rule. Majors are
     # left out of the groups on purpose: each arrives alone and waits for a person.

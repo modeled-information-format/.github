@@ -3,21 +3,19 @@ name: Dependabot auto-merge
 
 # This repo's own caller of the org reusable. Self-references the local reusable
 # (same repo); other org repos pin it by SHA. See
+# docs/runbooks/dependabot-automerge-runbook.md for how it works, and
 # docs/onboarding/org/dependabot-automerge-settings.sh for the repo settings
-# (allow_auto_merge + branch protection) this depends on, and
-# docs/runbooks/dependabot-automerge-runbook.md for the two secrets stores the
-# App key must be in.
+# (allow_auto_merge + branch protection) it depends on.
 
-on:
-  # NOT pull_request_target: GitHub blocks it on public repositories by default.
-  pull_request:
-    types: [opened, synchronize, reopened]
+"on":
+  # Deliberately no pull_request trigger. GitHub blocks pull_request_target on
+  # public repositories, and a pull_request run that Dependabot triggers cannot
+  # read the Actions secret. These three events can, and they always run the
+  # workflow from main, never from a PR.
   push:
     branches: [main]
-  # The refresh job also runs on a timer: a push run cannot see a PR whose checks
-  # are still running, and nothing else would look again.
   schedule:
-    - cron: '23 * * * *'
+    - cron: '3-59/15 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -26,7 +24,6 @@ permissions:
 
 jobs:
   automerge:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.user.login == 'dependabot[bot]' }}
     uses: ./.github/workflows/reusable-dependabot-automerge.yml
     secrets:
       app-private-key: ${{ secrets.AUTOMERGE_CLIENT_APP_PRIVATE_KEY }}

@@ -1,34 +1,32 @@
 ---
 name: Reusable / Dependabot auto-merge
 
-# Approve + enable auto-merge for Dependabot PRs whose every updated dependency is
-# in the allowed set (default: semver patch and minor, SHA re-pins of this org's
-# own actions and reusable workflows, and container image digest bumps; major
-# stays manual). Dependabot cannot approve its own PR, so the required review
-# comes from the org automerge App (its Client ID is in
+# Approves and arms auto-merge for Dependabot PRs whose every updated dependency
+# is allowed, and keeps those PRs up to date with the default branch so they merge
+# without a person. Allowed by default: semver patch and minor, SHA re-pins of
+# this org's own actions and reusable workflows, and container image digest
+# bumps. Major stays manual. Dependabot cannot approve its own PR, so the
+# required review comes from the org automerge App (Client ID in
 # vars.AUTOMERGE_CLIENT_APP_ID; pass its private key as the app-private-key secret).
 #
-# Callers trigger on TWO events:
+# Callers trigger on push to the default branch, a schedule, and
+# workflow_dispatch. NEVER on a pull_request event:
 #
-#   pull_request (opened, synchronize, reopened)  -> job `automerge`
-#     A run Dependabot triggers reads ONLY the Dependabot secrets store, never the
-#     Actions one. The App key must therefore ALSO exist as an org *Dependabot*
-#     secret with the same name, AUTOMERGE_CLIENT_APP_PRIVATE_KEY. Do NOT use
-#     `pull_request_target`: GitHub blocks that event on public repositories by
-#     default, and every run then ends in startup_failure before a job starts.
+#   * `pull_request_target` is blocked by GitHub on public repositories by
+#     default; every run ends in startup_failure before a job starts.
+#   * A `pull_request` run that Dependabot triggers reads only Dependabot secrets
+#     and takes its workflow file from the PR itself.
 #
-#   push (default branch), schedule, workflow_dispatch  -> job `refresh`
-#     Branch protection is strict (branch must be up to date) and dismisses stale
-#     reviews. Each merge leaves every other armed Dependabot PR BEHIND, where
-#     auto-merge waits forever. This job brings ONE approved, armed, behind PR up
-#     to date and re-approves it, so a queue of PRs drains itself one at a time.
-#     The schedule catches what a push run could not see yet and repairs a PR an
-#     earlier run left half done. These runs read the *Actions* secret of the
-#     same name. Updating a branch across a change under .github/workflows needs
-#     the App's `workflows: write` permission (recorded in auth/apps.json).
+# A push, schedule or dispatch run reads the workflow from the default branch and
+# the ordinary Actions secret, so no second copy of the App key is needed and a
+# PR can never change the code that holds it.
 #
-# Neither job checks out or executes repository or PR code; both only read
-# metadata and call `gh`.
+# The job does not need the PR event to know what a PR changes. Every Dependabot
+# commit is signed by GitHub and carries a machine-readable list of the updated
+# dependencies; the job reads that list from the verified commit.
+#
+# The job never checks out or executes repository or PR code. It reads metadata
+# and calls `gh`.
 
 on:
   workflow_call:
@@ -60,9 +58,8 @@ on:
       app-private-key:
         description: >-
           Private key of the org automerge GitHub App (its Client ID is in
-          vars.AUTOMERGE_CLIENT_APP_ID). Used to approve the PR as a non-Dependabot
-          identity so the required review is satisfied. Must be provisioned in BOTH
-          the Dependabot and the Actions secrets stores (see the header).
+          vars.AUTOMERGE_CLIENT_APP_ID), from the Actions secrets store. Used to
+          approve as a non-Dependabot identity and to update PR branches.
         required: false
 
 permissions:
@@ -70,35 +67,25 @@ permissions:
   pull-requests: read
 
 jobs:
-  automerge:
-    name: Approve + auto-merge (allowed update types)
-    # Both conditions: the PR is Dependabot's AND this push came from Dependabot.
-    # The approval below is bound to the commit that triggered this run, so a
-    # commit someone else pushes onto a Dependabot branch is never approved.
+  sweep:
+    name: Approve, arm and refresh Dependabot PRs
     if: >-
-      ${{ github.event_name == 'pull_request'
-          && github.event.pull_request.user.login == 'dependabot[bot]'
-          && github.actor == 'dependabot[bot]' }}
+      ${{ github.event_name == 'push'
+          || github.event_name == 'schedule'
+          || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: dependabot-automerge-${{ github.repository }}
+      cancel-in-progress: false
     steps:
-      - name: Require the App key (Dependabot secrets store)
+      # All decisions are made here, with the run's read-only token and no secret.
+      # The App key is loaded only when this step found something to do.
+      - name: Plan (read-only, no secrets)
+        id: plan
         env:
-          APP_KEY: ${{ secrets.app-private-key }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$APP_KEY" ]]; then
-            echo "::error::The automerge App key is empty. Runs triggered by Dependabot read only Dependabot secrets: add AUTOMERGE_CLIENT_APP_PRIVATE_KEY as an organization Dependabot secret (Settings > Secrets and variables > Dependabot), visible to this repository."
-            exit 1
-          fi
-
-      - name: Fetch Dependabot metadata
-        id: meta
-        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-
-      - name: Decide eligibility (every updated dependency must be allowed)
-        id: gate
-        env:
-          DEPS_JSON: ${{ steps.meta.outputs.updated-dependencies-json }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.repository.default_branch }}
           ALLOWED: ${{ inputs.update-types }}
           UNVERSIONED: ${{ inputs.unversioned }}
           DIGESTS: ${{ inputs.digests }}
@@ -106,7 +93,6 @@ jobs:
           ORG_PREFIX: ${{ github.repository_owner }}/
         run: |
           set -euo pipefail
-          # Fail fast on invalid inputs before any approval.
           case "$MERGE_METHOD" in
             squash|merge|rebase) ;;
             *) echo "::error::Invalid merge-method '$MERGE_METHOD' (expected squash|merge|rebase)."; exit 1 ;;
@@ -115,141 +101,95 @@ jobs:
             org|all|none) ;;
             *) echo "::error::Invalid unversioned '$UNVERSIONED' (expected org|all|none)."; exit 1 ;;
           esac
-          count="$(jq 'length' <<<"${DEPS_JSON:-[]}")"
-          if [[ "$count" -eq 0 ]]; then
-            echo "::error::Dependabot metadata lists no updated dependencies; refusing to approve."
-            exit 1
-          fi
+
+          retry() {
+            local n=0
+            until "$@"; do
+              n=$((n + 1))
+              [[ "$n" -ge 4 ]] && return 1
+              sleep $((n * 5))
+            done
+          }
+
+          # Succeeds when commit $1 is already contained in the base branch.
+          on_base() {
+            local behind
+            behind="$(retry gh api "repos/$REPO/compare/$1...$BASE" --jq .behind_by)" || return 1
+            [[ "$behind" == "0" ]]
+          }
+
+          # Dependabot ends its commit message with a block of this exact shape:
+          #   ---
+          #   updated-dependencies:
+          #   - dependency-name: astro
+          #     dependency-version: 7.5.2
+          #     update-type: version-update:semver-minor
+          #   ...
+          # The parser accepts nothing else. Any other line is an error, and an
+          # error means the PR waits for a person.
+          cat >deps.jq <<'JQ'
+          def kv:
+            (capture("^(?<k>[a-z-]+): (?<v>.*)$") // error("unexpected line"))
+            | {(.k): (.v | if test("^\".*\"$") or test("^'.*'$") then .[1:-1] else . end)};
+          split("\n") | map(select(length > 0))
+          | if .[0] != "updated-dependencies:" then error("no updated-dependencies block") else . end
+          | .[1:]
+          | reduce .[] as $l ([];
+              if ($l | startswith("- ")) then . + [($l[2:] | kv)]
+              elif ($l | startswith("  ")) and length > 0 then .[:-1] + [.[-1] + ($l[2:] | kv)]
+              else error("unexpected line") end)
+          | if length == 0 then error("no dependencies listed") else . end
+          JQ
+
           # One line per dependency that is NOT allowed.
-          #
           # A re-pin is recognised by the SHAPE of its new version (a full commit
-          # SHA or a sha256 digest), never by an empty updateType: fetch-metadata
-          # invents a semver type when it can parse the previous version, and two
-          # SHAs that start with a digit then compare as "major".
-          held="$(jq -r \
-            --arg allowed " ${ALLOWED//,/ } " \
-            --arg unversioned "$UNVERSIONED" \
-            --arg digests "$DIGESTS" \
-            --arg org "$ORG_PREFIX" '
-            .[]
-            | (.dependencyName // "") as $n
-            | (.newVersion // "") as $v
-            | (.updateType // "") as $t
-            | if ($v | test("^(sha256:)?[0-9a-f]{64}$")) and (.packageEcosystem // "") == "docker" then
-                if $digests == "true" then empty
-                else "\($n): image digest bump" end
-              elif ($v | test("^[0-9a-f]{40}$")) then
-                if $unversioned == "all" or ($unversioned == "org" and ($n | startswith($org)))
-                then empty
-                else "\($n): SHA re-pin (unversioned is \($unversioned))" end
-              elif $t == "" then
-                "\($n): no semver update type"
-              else
-                ($t | sub("^.*semver-"; "")) as $w
-                | if ($allowed | contains(" \($w) ")) then empty else "\($n): \($w)" end
-              end' <<<"$DEPS_JSON")"
-          if [[ -n "$held" ]]; then
-            echo "Not auto-merging; these updates need a person (allowed: '$ALLOWED', unversioned: '$UNVERSIONED', digests: '$DIGESTS'):"
-            echo "$held"
-            echo "eligible=false" >>"$GITHUB_OUTPUT"
-          else
-            echo "All $count updated dependencies are allowed."
-            echo "eligible=true" >>"$GITHUB_OUTPUT"
-          fi
+          # SHA, or a sha256 digest in the docker ecosystem). Anything else needs
+          # an explicit semver update type; without one it waits for a person.
+          #
+          # Dependabot leaves the update type out for requirement updates and for
+          # indirect security updates. The same signed commit message then states
+          # "from A to B" for that dependency; the type is worked out from those
+          # two versions, and only when both are plain X.Y.Z and B is the version
+          # in the dependency list.
+          cat >held.jq <<'JQ'
+          def triple: split(".") | map(tonumber);
+          def derived($n; $v):
+            if ($v | test("^[0-9]+\\.[0-9]+\\.[0-9]+$") | not) then ""
+            else
+              ( [ $msg | split("\n")[]
+                  | select(contains("`" + $n + "`") or contains(" " + $n + " "))
+                  | capture("from [^0-9 ]*(?<a>[0-9]+\\.[0-9]+\\.[0-9]+) to [^0-9 ]*(?<b>[0-9]+\\.[0-9]+\\.[0-9]+)$")
+                  | select(.b == $v) | .a ] | unique ) as $from
+              | if ($from | length) != 1 then ""
+                else ($from[0] | triple) as $a | ($v | triple) as $b
+                  | if $a[0] != $b[0] then "semver-major"
+                    elif $a[1] != $b[1] then "semver-minor"
+                    else "semver-patch" end
+                end
+            end;
+          .[]
+          | (."dependency-name" // "") as $n
+          | (."dependency-version" // "") as $v
+          | ((."update-type" // "") | if . == "" then derived($n; $v) else . end) as $t
+          | if ($v | test("^(sha256:)?[0-9a-f]{64}$")) and $eco == "docker" then
+              if $digests == "true" then empty else "\($n): image digest bump" end
+            elif ($v | test("^[0-9a-f]{40}$")) then
+              if $unversioned == "all" or ($unversioned == "org" and ($n | startswith($org)))
+              then empty
+              else "\($n): SHA re-pin (unversioned is \($unversioned))" end
+            elif $t == "" then
+              "\($n): no semver update type"
+            else
+              ($t | sub("^.*semver-"; "")) as $w
+              | if ($allowed | contains(" \($w) ")) then empty else "\($n): \($w)" end
+            end
+          JQ
 
-      - name: Mint org App token (approval identity; Dependabot can't approve itself)
-        id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.AUTOMERGE_CLIENT_APP_ID }}
-          private-key: ${{ secrets.app-private-key }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          # Narrowed on purpose: the App also holds workflows:write, which this
-          # job must not receive.
-          permission-contents: write
-          permission-pull-requests: write
-
-      # A PR that was allowed earlier and is not allowed now (Dependabot added a
-      # major to a group) must not stay armed: the refresh job trusts "armed and
-      # approved". Disarming also applies to a PR a maintainer armed by hand; they
-      # can arm it again after reviewing the new commit.
-      - name: Disarm auto-merge when the update is not allowed
-        if: ${{ steps.gate.outputs.eligible != 'true' }}
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-        run: |
-          set -euo pipefail
-          if [[ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')" == "true" ]]; then
-            echo "Auto-merge was armed; disarming: $PR_URL"
-            gh pr merge --disable-auto "$PR_URL"
-          else
-            echo "Auto-merge is not armed; nothing to disarm."
-          fi
-
-      # The approval and the merge request both name the commit this run examined.
-      # The head is read before and after: if the branch moved while the run was
-      # queued or while it approved, nothing stays approved or armed.
-      - name: Approve and enable auto-merge (bound to the examined commit)
-        if: ${{ steps.gate.outputs.eligible == 'true' }}
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          MERGE_METHOD: ${{ inputs.merge-method }}
-        run: |
-          set -euo pipefail
-          head_now() { gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .head.sha; }
-
-          if [[ "$(head_now)" != "$HEAD_SHA" ]]; then
-            echo "The branch moved past $HEAD_SHA before approval; leaving it to the run for the new commit."
-            exit 0
-          fi
-          echo "Approving $HEAD_SHA and enabling --auto ($MERGE_METHOD): $PR_URL"
-          review_id="$(gh api --method POST "repos/$REPO/pulls/$PR_NUMBER/reviews" \
-            -f commit_id="$HEAD_SHA" -f event=APPROVE --jq .id)"
-          if [[ "$(head_now)" != "$HEAD_SHA" ]]; then
-            echo "::warning::The branch moved while it was being approved; withdrawing the approval and disarming."
-            gh api --method PUT "repos/$REPO/pulls/$PR_NUMBER/reviews/$review_id/dismissals" \
-              -f message="The branch changed while this commit was being approved." \
-              -f event=DISMISS >/dev/null
-            gh pr merge --disable-auto "$PR_URL" || true
-            exit 0
-          fi
-          gh pr merge --auto --"$MERGE_METHOD" --match-head-commit "$HEAD_SHA" "$PR_URL"
-
-  refresh:
-    name: Bring one armed Dependabot PR up to date
-    # push: a merge just left other PRs behind. schedule / workflow_dispatch: catch
-    # what a push run could not see yet (checks still running, state not computed)
-    # and repair a PR an earlier run left half done.
-    if: >-
-      ${{ github.event_name == 'push'
-          || github.event_name == 'schedule'
-          || github.event_name == 'workflow_dispatch' }}
-    runs-on: ubuntu-latest
-    concurrency:
-      group: dependabot-automerge-refresh-${{ github.repository }}
-      cancel-in-progress: false
-    steps:
-      # Selection comes first and needs no secret. The App key is loaded only
-      # when there is a PR to work on.
-      - name: Select candidates (read-only)
-        id: select
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          fields=number,headRefOid,mergeStateStatus,autoMergeRequest,reviewDecision,updatedAt
-
+          fields=number,headRefOid,headRefName,isCrossRepository,mergeStateStatus,autoMergeRequest,reviewDecision,updatedAt
           # GitHub computes mergeStateStatus lazily; ask again while any is UNKNOWN.
           prs='[]'
           for attempt in 1 2 3 4 5; do
-            prs="$(gh pr list --repo "$REPO" --author 'app/dependabot' --state open \
+            prs="$(retry gh pr list --repo "$REPO" --author 'app/dependabot' --state open \
               --limit 50 --json "$fields")"
             if [[ "$(jq '[.[] | select(.mergeStateStatus == "UNKNOWN")] | length' <<<"$prs")" -eq 0 ]]; then
               break
@@ -258,54 +198,129 @@ jobs:
             sleep 10
           done
 
-          # To update: behind the base, auto-merge armed, and APPROVED on its
-          # current head. The approval is the proof that the eligibility gate (or
-          # a person) accepted exactly this commit: branch protection dismisses a
-          # review on any later push, and the automerge job disarms a PR it no
-          # longer allows. Git author names are not evidence (anyone who can push
-          # can set them), and check results are not consulted (an optional or
-          # superseded failed check must not strand a PR).
-          # Least recently updated first, so a PR that keeps failing after its
-          # update cannot starve the others.
-          jq -r '
-            [ .[]
-              | select(.mergeStateStatus == "BEHIND")
-              | select(.autoMergeRequest != null)
-              | select(.reviewDecision == "APPROVED") ]
-            | sort_by(.updatedAt)
-            | .[] | "\(.number) \(.headRefOid)"' <<<"$prs" >behind.txt
+          : >plan.txt
+          while read -r pr; do
+            number="$(jq -r .number <<<"$pr")"
+            head="$(jq -r .headRefOid <<<"$pr")"
+            ref="$(jq -r .headRefName <<<"$pr")"
+            updated="$(jq -r .updatedAt <<<"$pr")"
+            approved="$(jq -r '.reviewDecision == "APPROVED"' <<<"$pr")"
+            armed="$(jq -r '.autoMergeRequest != null' <<<"$pr")"
+            behind="$(jq -r 'if .mergeStateStatus == "BEHIND" then 1 else 0 end' <<<"$pr")"
 
-          # To repair: armed but not approved. An earlier run may have updated the
-          # branch (which dismissed the approval) and then failed before it could
-          # approve again. The write step verifies each one before approving.
-          jq -r '
-            [ .[]
-              | select(.autoMergeRequest != null)
-              | select(.reviewDecision != "APPROVED") ]
-            | sort_by(.number)
-            | .[] | "\(.number) \(.headRefOid)"' <<<"$prs" >repair.txt
+            if [[ "$(jq -r .isCrossRepository <<<"$pr")" != "false" ]]; then
+              echo "#$number: comes from another repository; skipped."
+              continue
+            fi
+            if [[ "$approved" == "true" && "$armed" == "true" && "$behind" == "0" ]]; then
+              continue # approved, armed, up to date: GitHub merges it when checks pass
+            fi
 
-          behind="$(wc -l <behind.txt | tr -d ' ')"
-          repair="$(wc -l <repair.txt | tr -d ' ')"
-          echo "To update: $behind. To check for repair: $repair."
-          echo "work=$(( behind + repair ))" >>"$GITHUB_OUTPUT"
+            if ! pages="$(retry gh api --paginate --slurp "repos/$REPO/pulls/$number/commits")"; then
+              echo "::warning::#$number: could not read its commits; skipped this run."
+              continue
+            fi
+            commits="$(jq 'add // []' <<<"$pages")"
+            count="$(jq 'length' <<<"$commits")"
+            if [[ "$count" -eq 0 || "$(jq -r '.[-1].sha' <<<"$commits")" != "$head" ]]; then
+              echo "#$number: the branch moved while it was being read; skipped this run."
+              continue
+            fi
 
-      - name: Require the App key (Actions secrets store)
-        if: ${{ steps.select.outputs.work != '0' }}
+            # The evidence. The FIRST commit must be Dependabot's own: authored by
+            # dependabot[bot], committed and signed by GitHub. Anyone who can push
+            # can write Dependabot's name on a commit, but not get GitHub to sign
+            # it. Every LATER commit must be GitHub's own merge of the base branch
+            # into the commit before it (a branch update), also signed by GitHub.
+            reason=""
+            first_ok="$(jq -r '.[0]
+              | .author.login == "dependabot[bot]"
+                and .committer.login == "web-flow"
+                and .commit.verification.verified == true
+                and (.parents | length) == 1' <<<"$commits")"
+            if [[ "$first_ok" != "true" ]]; then
+              reason="its first commit is not a GitHub-signed Dependabot commit"
+            fi
+            i=1
+            while [[ -z "$reason" && "$i" -lt "$count" ]]; do
+              update_ok="$(jq -r --argjson i "$i" '.[$i] as $c
+                | ($c.parents | length) == 2
+                  and $c.parents[0].sha == .[$i - 1].sha
+                  and $c.committer.login == "web-flow"
+                  and $c.commit.verification.verified == true' <<<"$commits")"
+              if [[ "$update_ok" != "true" ]]; then
+                reason="commit $((i + 1)) is not a GitHub branch update"
+              elif ! on_base "$(jq -r --argjson i "$i" '.[$i].parents[1].sha' <<<"$commits")"; then
+                reason="commit $((i + 1)) merges something that is not on $BASE"
+              fi
+              i=$((i + 1))
+            done
+            # Who made the branch updates. The write step accepts only this App:
+            # a person resolving a conflict in the web editor also produces a
+            # GitHub-signed merge, with content nobody reviewed.
+            authors="$(jq -r '[.[1:][] | .author.login // "unknown"] | unique | join(",")' <<<"$commits")"
+
+            if [[ -z "$reason" ]]; then
+              eco="${ref#dependabot/}"; eco="${eco%%/*}"
+              message="$(jq -r '.[0].commit.message' <<<"$commits")"
+              block="$(awk '
+                $0 == "---" { buf = ""; inside = 1; next }
+                $0 == "..." { if (inside) last = buf; inside = 0; next }
+                inside      { buf = buf $0 "\n" }
+                END         { printf "%s", last }' <<<"$message")"
+              if ! deps="$(jq -R -s -f deps.jq <<<"$block" 2>/dev/null)"; then
+                reason="its commit has no readable list of updated dependencies"
+              else
+                held="$(jq -r \
+                  --arg allowed " ${ALLOWED//,/ } " \
+                  --arg unversioned "$UNVERSIONED" \
+                  --arg digests "$DIGESTS" \
+                  --arg org "$ORG_PREFIX" \
+                  --arg eco "$eco" \
+                  --arg msg "$message" -f held.jq <<<"$deps")"
+                if [[ -n "$held" ]]; then
+                  reason="these updates need a person: $(paste -sd ';' - <<<"$held")"
+                fi
+              fi
+            fi
+
+            if [[ -n "$reason" ]]; then
+              echo "#$number: not auto-merged; $reason."
+              # Armed but not approved and not allowed: it was allowed once and
+              # Dependabot changed it (or someone armed it without reviewing).
+              # It must not merge on the old decision.
+              if [[ "$armed" == "true" && "$approved" != "true" ]]; then
+                echo "disarm $number $head - 0 $updated" >>plan.txt
+              fi
+              continue
+            fi
+
+            if [[ "$approved" != "true" ]]; then action=approve
+            elif [[ "$armed" != "true" ]]; then action=arm
+            else action=update
+            fi
+            echo "#$number: allowed; plan: $action$([[ "$behind" == "1" ]] && echo ', then update')."
+            echo "$action $number $head ${authors:--} $behind $updated" >>plan.txt
+          done < <(jq -c '.[]' <<<"$prs")
+
+          echo "work=$(wc -l <plan.txt | tr -d ' ')" >>"$GITHUB_OUTPUT"
+
+      - name: Require the App key
+        if: ${{ steps.plan.outputs.work != '0' }}
         env:
           APP_KEY: ${{ secrets.app-private-key }}
         run: |
           set -euo pipefail
           if [[ -z "$APP_KEY" ]]; then
-            echo "::error::A Dependabot PR needs work but the automerge App key is empty in the Actions secrets store (AUTOMERGE_CLIENT_APP_PRIVATE_KEY)."
+            echo "::error::Dependabot PRs need work but the automerge App key is empty. Pass the Actions secret AUTOMERGE_CLIENT_APP_PRIVATE_KEY as app-private-key."
             exit 1
           fi
 
-      # The only token in this workflow that may write workflow files: a branch
-      # update across a change under .github/workflows needs it.
+      # workflows:write is needed for one call only: GitHub refuses a branch
+      # update by an App across a change under .github/workflows without it.
       - name: Mint org App token
         id: app
-        if: ${{ steps.select.outputs.work != '0' }}
+        if: ${{ steps.plan.outputs.work != '0' }}
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.AUTOMERGE_CLIENT_APP_ID }}
@@ -316,18 +331,17 @@ jobs:
           permission-pull-requests: write
           permission-workflows: write
 
-      - name: Repair, then update and re-approve one PR
-        if: ${{ steps.select.outputs.work != '0' }}
+      - name: Carry out the plan
+        if: ${{ steps.plan.outputs.work != '0' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REPO: ${{ github.repository }}
           BASE: ${{ github.event.repository.default_branch }}
           APP_LOGIN: ${{ steps.app.outputs.app-slug }}[bot]
+          MERGE_METHOD: ${{ inputs.merge-method }}
         run: |
           set -euo pipefail
 
-          # Run a command up to 4 times; one transient API error must not leave a
-          # PR updated but unapproved.
           retry() {
             local n=0
             until "$@"; do
@@ -337,85 +351,111 @@ jobs:
             done
           }
 
-          # Succeeds, printing the first parent, only if commit $1 is the merge
-          # GitHub itself makes when it updates a branch: two parents, the second
-          # one already on the base branch, a signature GitHub verified, and
-          # web-flow as committer. A pushed commit cannot carry GitHub's signature,
-          # and a web merge of some other branch fails the second-parent test.
-          github_update_parent() {
-            local commit p0 p1 ok behind
+          head_now() { retry gh api "repos/$REPO/pulls/$1" --jq .head.sha; }
+
+          # Approve commit $2 of PR $1 and nothing else. The head is read before
+          # and after; if the branch moved, the approval is withdrawn and the PR
+          # disarmed, so a commit this run never examined is not left approved.
+          approve_bound() {
+            local number="$1" sha="$2" review_id
+            if [[ "$(head_now "$number")" != "$sha" ]]; then
+              echo "#$number: the branch moved past $sha; left for the next run."
+              return 1
+            fi
+            review_id="$(retry gh api --method POST "repos/$REPO/pulls/$number/reviews" \
+              -f commit_id="$sha" -f event=APPROVE --jq .id)" || return 1
+            if [[ "$(head_now "$number")" != "$sha" ]]; then
+              echo "::warning::#$number: the branch moved while it was being approved; withdrawing the approval and disarming."
+              retry gh api --method PUT "repos/$REPO/pulls/$number/reviews/$review_id/dismissals" \
+                -f message="The branch changed while this commit was being approved." \
+                -f event=DISMISS --silent || true
+              gh pr merge "$number" --repo "$REPO" --disable-auto || true
+              return 1
+            fi
+          }
+
+          # Succeeds only if commit $1 is this App's own branch update of commit
+          # $2: GitHub's signed merge, first parent $2, second parent on the base
+          # branch, authored by this App.
+          is_own_update() {
+            local commit ok behind
             commit="$(retry gh api "repos/$REPO/commits/$1")" || return 1
-            ok="$(jq -r '
+            ok="$(jq -r --arg old "$2" --arg app "$APP_LOGIN" '
               (.parents | length) == 2
-              and .commit.verification.verified == true
-              and .committer.login == "web-flow"' <<<"$commit")"
+              and .parents[0].sha == $old
+              and .author.login == $app
+              and .committer.login == "web-flow"
+              and .commit.verification.verified == true' <<<"$commit")"
             [[ "$ok" == "true" ]] || return 1
-            p0="$(jq -r '.parents[0].sha' <<<"$commit")"
-            p1="$(jq -r '.parents[1].sha' <<<"$commit")"
-            behind="$(retry gh api "repos/$REPO/compare/$p1...$BASE" --jq .behind_by)" || return 1
-            [[ "$behind" == "0" ]] || return 1
-            echo "$p0"
+            behind="$(retry gh api "repos/$REPO/compare/$(jq -r '.parents[1].sha' <<<"$commit")...$BASE" --jq .behind_by)" || return 1
+            [[ "$behind" == "0" ]]
           }
 
-          approve() {
-            retry gh api --method POST "repos/$REPO/pulls/$1/reviews" \
-              -f commit_id="$2" -f event=APPROVE --silent
-          }
-
-          # 1. Repair: approve again where this App approved commit P, and the
-          #    head is now GitHub's merge of the base branch into P.
-          while read -r number head; do
-            [[ -n "$number" ]] || continue
-            if ! parent="$(github_update_parent "$head")"; then
-              echo "#$number: head is not a GitHub branch update; leaving it for the automerge job or a person."
+          # 1. Disarm, approve, arm.
+          : >candidates.txt
+          while read -r action number sha authors behind updated; do
+            [[ -n "$action" ]] || continue
+            if [[ "$action" == "disarm" ]]; then
+              echo "#$number: disarming auto-merge."
+              gh pr merge "$number" --repo "$REPO" --disable-auto \
+                || echo "::warning::#$number: could not disarm auto-merge."
               continue
             fi
-            reviews="$(retry gh api --paginate --slurp "repos/$REPO/pulls/$number/reviews")" || continue
-            approved_parent="$(jq -r --arg app "$APP_LOGIN" --arg p "$parent" '
-              [ .[][] | select(.user.login == $app and .commit_id == $p
-                               and (.state == "APPROVED" or .state == "DISMISSED")) ]
-              | length > 0' <<<"$reviews")"
-            if [[ "$approved_parent" == "true" ]]; then
-              echo "Repairing #$number: re-approving $head (GitHub's update of approved commit $parent)."
-              approve "$number" "$head"
-            else
-              echo "#$number: this App never approved $parent; leaving it."
+            if [[ "$authors" != "-" && "$authors" != "$APP_LOGIN" ]]; then
+              echo "#$number: its branch was updated by '$authors', not by this App; left for a person."
+              continue
             fi
-          done <repair.txt
+            if [[ "$action" == "approve" ]]; then
+              echo "#$number: approving $sha."
+              approve_bound "$number" "$sha" || continue
+            fi
+            if [[ "$action" != "update" ]]; then
+              echo "#$number: enabling auto-merge ($MERGE_METHOD)."
+              if ! retry gh pr merge "$number" --repo "$REPO" --auto --"$MERGE_METHOD" \
+                   --match-head-commit "$sha"; then
+                echo "::warning::#$number: could not enable auto-merge; the next run tries again."
+                continue
+              fi
+            fi
+            if [[ "$behind" == "1" ]]; then
+              echo "$updated $number $sha" >>candidates.txt
+            fi
+          done <plan.txt
 
-          # 2. Update ONE behind PR: each update costs a full CI run, and the merge
-          #    it leads to triggers this job again for the next PR. A PR whose
-          #    update is refused is skipped, so it cannot block the ones after it.
-          while read -r number old_sha; do
+          # 2. Bring ONE behind PR up to date. Each update costs a full CI run, and
+          #    the merge it leads to starts this job again for the next PR. Least
+          #    recently updated first, so a PR that keeps failing after its update
+          #    cannot starve the others. A refused update is skipped.
+          sort candidates.txt >sorted.txt
+          while read -r _ number old_sha; do
             [[ -n "$number" ]] || continue
-            echo "Updating #$number (head $old_sha) with $BASE."
-            # expected_head_sha: GitHub refuses the update if the branch moved
-            # since selection.
+            echo "#$number: updating $old_sha with $BASE."
+            # expected_head_sha: GitHub refuses the update if the branch moved.
             if ! gh api --method PUT "repos/$REPO/pulls/$number/update-branch" \
                  -f expected_head_sha="$old_sha" --silent; then
-              echo "::warning::Could not update #$number; trying the next candidate. If $BASE changed a file under .github/workflows, check that the automerge App has the 'workflows: write' permission."
+              echo "::warning::#$number: update refused; trying the next one. If $BASE changed a file under .github/workflows, check that the automerge App has the 'workflows: write' permission."
               continue
             fi
 
-            # The update is asynchronous, and it dismisses the earlier approval.
+            # The update is asynchronous, and it dismisses the approval. If
+            # anything below fails, the next run finds the PR unapproved with a
+            # valid chain of commits and approves it then.
             new_sha="$old_sha"
             for _ in $(seq 1 30); do
-              new_sha="$(retry gh pr view "$number" --repo "$REPO" --json headRefOid --jq .headRefOid)" || new_sha="$old_sha"
+              new_sha="$(head_now "$number")" || new_sha="$old_sha"
               [[ "$new_sha" != "$old_sha" ]] && break
               sleep 4
             done
             if [[ "$new_sha" == "$old_sha" ]]; then
-              echo "::error::#$number did not get a new head commit after the update; a later run repairs it."
+              echo "::warning::#$number: no new head commit yet; the next run finishes this."
+              exit 0
+            fi
+            if ! is_own_update "$new_sha" "$old_sha"; then
+              echo "::error::#$number: the new head $new_sha is not this App's update of $old_sha; not approving."
               exit 1
             fi
-
-            if ! parent="$(github_update_parent "$new_sha")" || [[ "$parent" != "$old_sha" ]]; then
-              echo "::error::The new head $new_sha of #$number is not GitHub's merge of $BASE into $old_sha; not approving."
-              exit 1
-            fi
-
-            echo "Re-approving #$number at $new_sha."
-            approve "$number" "$new_sha"
+            echo "#$number: re-approving at $new_sha."
+            approve_bound "$number" "$new_sha" || true
             exit 0
-          done <behind.txt
+          done <sorted.txt
           echo "No PR was updated in this run."
