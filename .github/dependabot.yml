@@ -10,9 +10,31 @@ updates:
       - "area/ci"
     commit-message:
       prefix: "ci"
+    # A few grouped PRs per week, not one per action. Majors are left out of the
+    # groups on purpose: each arrives alone and waits for a person. Patch and
+    # minor are separate groups because auto-merge holds a 0.x minor (0.43 to
+    # 0.44) as a breaking change; in a shared group it would hold the patches too.
     groups:
-      # init/analyze/upload-sarif must move together: CodeQL fails the job when
-      # steps in one workflow run different codeql-action versions.
+      # init, analyze and upload-sarif must move together, majors included: a
+      # mixed-version CodeQL run fails. First matching group wins, so this one
+      # comes before the `actions-*` groups.
       codeql-action:
         patterns:
           - "github/codeql-action/*"
+      org-pins:
+        patterns:
+          - "modeled-information-format/*"
+      actions-patch:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "modeled-information-format/*"
+        update-types:
+          - "patch"
+      actions-minor:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "modeled-information-format/*"
+        update-types:
+          - "minor"

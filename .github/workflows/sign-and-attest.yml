@@ -75,7 +75,7 @@ jobs:
       # registry auth docs). One GITHUB_TOKEN login covers the provenance
       # referrer push and every cosign push below.
       - name: Log in to GHCR
-        uses: docker/login-action@abd2ef45e78c5afb21d64d4ca52ee8550d9572c7  # v4.5.1
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -96,7 +96,7 @@ jobs:
       # --- CycloneDX SBOM, attested as an OCI referrer ---
       - name: Generate CycloneDX SBOM
         if: ${{ inputs.sbom }}
-        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610  # v0.24.0
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
         with:
           image: ${{ env.IMAGE_REF }}
           format: cyclonedx-json

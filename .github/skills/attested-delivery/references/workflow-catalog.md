@@ -67,19 +67,31 @@ optional local labels to the calling repository, via `github-label-sync`.
   CLI via `npx`, pinned `3.0.0`, not a `uses:` action).
 
 ### `${CLAUDE_PLUGIN_ROOT}/workflows/reusable-dependabot-automerge.yml` — Dependabot auto-merge
-Approve + enable auto-merge for Dependabot PRs whose semver update type is in the
-allowed set (patch only by default; minor/major stay manual). Approval comes from
-the org automerge App because Dependabot cannot approve its own PR.
+Approve and arm auto-merge for Dependabot PRs whose every updated dependency is
+allowed (patch and minor, SHA re-pins of this org's own actions and workflows,
+and image digest bumps by default; major, and a 0.x minor such as 0.43 to 0.44,
+stays manual), and keep those PRs up to
+date so they merge without a person. Approval comes from the org automerge App
+because Dependabot cannot approve its own PR.
 
-- **Inputs:** `update-types` (string, default `patch`); `merge-method` (string,
-  default `squash`).
-- **Secrets:** `app-private-key` (required) — org automerge App private key (its Client ID
-  is in `vars.AUTOMERGE_CLIENT_APP_ID`). **Outputs:** none.
-- **Permissions:** `contents: read`, `pull-requests: read` (writes use the minted
-  App token, not `GITHUB_TOKEN`).
-- **Trigger:** callers MUST use `pull_request_target` (Dependabot's `pull_request`
-  runs have no secrets); the job never checks out PR head code.
-- **Allow-list:** `dependabot/fetch-metadata@*` (already listed); `actions/create-github-app-token`.
+- **Inputs:** `update-types` (string, default `patch minor`); `unversioned`
+  (string `org` | `all` | `none`, default `org` — which SHA re-pins to allow);
+  `digests` (boolean, default `true` — container image digest bumps);
+  `merge-method` (string, default `squash`).
+- **Secrets:** `app-private-key` — org automerge App private key, the Actions
+  secret `AUTOMERGE_CLIENT_APP_PRIVATE_KEY` (its Client ID is in
+  `vars.AUTOMERGE_CLIENT_APP_ID`). **Outputs:** none.
+- **Permissions:** `contents: read`, `pull-requests: read`, `checks: read`,
+  `statuses: read` (writes use the
+  minted App token, narrowed with `permission-*` inputs, not `GITHUB_TOKEN`).
+- **Job:** `sweep`. A read-only planning step reads each open Dependabot PR's
+  GitHub-signed commit and decides; the App key is loaded only if there is work.
+- **Trigger:** callers use `push` to the default branch, a `schedule` (every 15
+  minutes) and `workflow_dispatch`. Never a pull-request event: GitHub blocks
+  `pull_request_target` on public repositories (`startup_failure`), and a
+  `pull_request` run that Dependabot triggers cannot read Actions secrets. The
+  job never checks out code.
+- **Allow-list:** `actions/create-github-app-token`.
 
 ### `${CLAUDE_PLUGIN_ROOT}/workflows/reusable-attest-scan.yml` — the attestation seam
 Turn any gate's evidence file into a signed, digest-bound in-toto attestation via
