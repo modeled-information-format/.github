@@ -42,12 +42,13 @@ across 10 repos.
 ## How it works
 
 One job, `sweep`, looks at every open Dependabot PR in the repo. It runs after
-each push to `main`, every 15 minutes, and on demand.
+each push to `main`, when the repo's pull-request workflows finish, on a
+schedule (a backstop), and on demand.
 
 | Element | Choice | Why |
 | --- | --- | --- |
 | Scope | **patch + minor + org SHA re-pins + image digest bumps** | Low risk and gated by the required checks; major keeps a human in the loop. Every dependency in a grouped PR must be allowed, or the whole PR waits. |
-| Trigger | `push` to `main`, `schedule`, `workflow_dispatch` | See *The trigger* below. |
+| Trigger | `push` to `main`, `workflow_run`, `schedule`, `workflow_dispatch` | See *The trigger* below. |
 | Evidence | Dependabot's GitHub-signed commit | See *How a PR is judged* below. |
 | Approver | **org automerge App** | Dependabot can't approve its own PR; the App's review satisfies the required 1 review. A merge that follows an App approval also triggers the `push` workflows on `main`. |
 | Approval | reviews API with `commit_id` | The approval names the commit that was judged. The head is read before and after; if the branch moved, the approval is withdrawn and the PR disarmed. |
@@ -73,13 +74,27 @@ reads only Dependabot secrets, so the App key would have to be stored a second
 time, and such a run takes its workflow file from the PR, so a PR could change
 the code that holds the key.
 
-A `push`, `schedule` or `workflow_dispatch` run has neither problem: it reads the
+A `push`, `workflow_run`, `schedule` or `workflow_dispatch` run has neither problem: it reads the
 ordinary Actions secret `AUTOMERGE_CLIENT_APP_PRIVATE_KEY`, and the job runs only
 on the default branch, so it always runs the workflow as it is on `main` (a
 manual run started from another branch is skipped). A scheduled event carries
 no repository details, so the workflow reads the default branch from the API
-and never from `github.event.repository`. The cost is a delay: a new Dependabot PR is
-approved within 15 minutes, not at once.
+and never from `github.event.repository`.
+
+**What starts a run.** `push` to `main` (each merge starts the next PR);
+`workflow_run`, when one of the repo's pull-request workflows completes, which
+is what picks up a newly opened Dependabot PR; `schedule`, a backstop only,
+because GitHub delivers schedules hours late in this org; and
+`workflow_dispatch`. A `workflow_run` run has the Actions secrets whoever
+opened the PR whose CI finished. That is safe because the job reads nothing
+from the triggering run; it lists the open Dependabot PRs and judges each from
+its own evidence. Keep it that way: never read `github.event.workflow_run` in
+this workflow; the `automerge-guard` job in `ci.yml` fails if either auto-merge
+workflow does.
+
+A new Dependabot PR is picked up when its CI finishes, not the moment it
+opens. If `workflow_run` is missing or names the wrong workflows, it waits for
+the schedule, which can be hours.
 
 ### How a PR is judged
 
@@ -229,12 +244,18 @@ group wins).
 #    .github/workflows/dependabot-automerge.yml
 #      on:
 #        push: { branches: [main] }
+#        workflow_run: { workflows: [<this repo's PR workflows>], types: [completed] }
 #        schedule: [{ cron: '<0-14>-59/15 * * * *' }]
 #        workflow_dispatch:
 #      permissions: { contents: read, pull-requests: read, checks: read, statuses: read }
 #      jobs.automerge:
 #        uses: modeled-information-format/.github/.github/workflows/reusable-dependabot-automerge.yml@<sha>
 #        secrets: { app-private-key: ${{ secrets.AUTOMERGE_CLIENT_APP_PRIVATE_KEY }} }
+
+#    workflow_run needs a reusable SHA that accepts it (after .github#123); an
+#    older pin skips the job without any error. Each `workflows:` entry must
+#    match a workflow's `name:` exactly, capitals included: name the workflows
+#    that carry the required checks.
 
 # 2. Group the repo's .github/dependabot.yml as shown under "Grouping".
 

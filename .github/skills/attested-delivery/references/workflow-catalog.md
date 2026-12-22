@@ -86,8 +86,9 @@ because Dependabot cannot approve its own PR.
   minted App token, narrowed with `permission-*` inputs, not `GITHUB_TOKEN`).
 - **Job:** `sweep`. A read-only planning step reads each open Dependabot PR's
   GitHub-signed commit and decides; the App key is loaded only if there is work.
-- **Trigger:** callers use `push` to the default branch, a `schedule` (every 15
-  minutes) and `workflow_dispatch`. Never a pull-request event: GitHub blocks
+- **Trigger:** callers use `push` to the default branch, `workflow_run` on the
+  repo's pull-request workflows (what picks up a new Dependabot PR promptly), a
+  `schedule` (a backstop; GitHub delivers it late) and `workflow_dispatch`. Never a pull-request event: GitHub blocks
   `pull_request_target` on public repositories (`startup_failure`), and a
   `pull_request` run that Dependabot triggers cannot read Actions secrets. The
   job never checks out code.

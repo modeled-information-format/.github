@@ -14,3 +14,28 @@ jobs:
     permissions:
       contents: read
     uses: modeled-information-format/.github/.github/workflows/reusable-actionlint.yml@16765ca4687425bc7c846e9a4e774511a56c657e
+
+  # The Dependabot auto-merge job runs on workflow_run with the automerge App
+  # key, for any pull request's CI, a fork's included. That is safe only while
+  # it reads nothing from the run that triggered it. This fails if either
+  # auto-merge workflow starts to.
+  automerge-guard:
+    name: automerge-guard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No use of the triggering run's data
+        run: |
+          set -euo pipefail
+          files=(.github/workflows/reusable-dependabot-automerge.yml .github/workflows/dependabot-automerge.yml)
+          # Comment lines may name the field; code may not.
+          if grep -nE 'github\.event\.workflow_run|\.event\.workflow_run' "${files[@]}" | grep -vE '^[^:]+:[0-9]+:\s*#'; then
+            echo "::error::The auto-merge workflows must not read github.event.workflow_run."
+            exit 1
+          fi
+          echo "The auto-merge workflows read nothing from the triggering run."

@@ -9,13 +9,22 @@ name: Reusable / Dependabot auto-merge
 # required review comes from the org automerge App (Client ID in
 # vars.AUTOMERGE_CLIENT_APP_ID; pass its private key as the app-private-key secret).
 #
-# Callers trigger on push to the default branch, a schedule, and
-# workflow_dispatch. NEVER on a pull_request event:
+# Callers trigger on push to the default branch, on workflow_run (when the
+# repo's CI workflows complete), on a schedule, and on workflow_dispatch. NEVER
+# on a pull_request event:
 #
 #   * `pull_request_target` is blocked by GitHub on public repositories by
 #     default; every run ends in startup_failure before a job starts.
 #   * A `pull_request` run that Dependabot triggers reads only Dependabot secrets
 #     and takes its workflow file from the PR itself.
+#
+# workflow_run is what picks up a newly opened Dependabot PR promptly: its CI
+# finishes, and that starts this job. GitHub delivers schedules late (hours, in
+# this org), so the schedule is only a backstop. A workflow_run run uses the
+# workflow as it is on the default branch and the ordinary Actions secrets,
+# whoever opened the PR whose CI finished. That is safe here because this job
+# reads NOTHING from the triggering run: no artifact, no branch name, no
+# commit. It lists the open Dependabot PRs and judges each from scratch.
 #
 # The job runs only on the default branch, so it always runs the workflow as it
 # is there (a manual run from another branch is skipped). It reads the ordinary
@@ -85,7 +94,9 @@ jobs:
     # for every event, against the default branch it reads from the API.
     if: >-
       ${{ github.event_name == 'schedule'
-          || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+          || ((github.event_name == 'push'
+               || github.event_name == 'workflow_dispatch'
+               || github.event_name == 'workflow_run')
               && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
     runs-on: ubuntu-latest
     concurrency:
