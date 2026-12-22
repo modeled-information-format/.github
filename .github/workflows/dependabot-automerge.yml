@@ -21,6 +21,8 @@ name: Dependabot auto-merge
 permissions:
   contents: read
   pull-requests: read
+  checks: read
+  statuses: read
 
 jobs:
   automerge:

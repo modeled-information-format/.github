@@ -69,7 +69,8 @@ optional local labels to the calling repository, via `github-label-sync`.
 ### `${CLAUDE_PLUGIN_ROOT}/workflows/reusable-dependabot-automerge.yml` — Dependabot auto-merge
 Approve and arm auto-merge for Dependabot PRs whose every updated dependency is
 allowed (patch and minor, SHA re-pins of this org's own actions and workflows,
-and image digest bumps by default; major stays manual), and keep those PRs up to
+and image digest bumps by default; major, and a 0.x minor such as 0.43 to 0.44,
+stays manual), and keep those PRs up to
 date so they merge without a person. Approval comes from the org automerge App
 because Dependabot cannot approve its own PR.
 
@@ -80,7 +81,8 @@ because Dependabot cannot approve its own PR.
 - **Secrets:** `app-private-key` — org automerge App private key, the Actions
   secret `AUTOMERGE_CLIENT_APP_PRIVATE_KEY` (its Client ID is in
   `vars.AUTOMERGE_CLIENT_APP_ID`). **Outputs:** none.
-- **Permissions:** `contents: read`, `pull-requests: read` (writes use the
+- **Permissions:** `contents: read`, `pull-requests: read`, `checks: read`,
+  `statuses: read` (writes use the
   minted App token, narrowed with `permission-*` inputs, not `GITHUB_TOKEN`).
 - **Job:** `sweep`. A read-only planning step reads each open Dependabot PR's
   GitHub-signed commit and decides; the App key is loaded only if there is work.

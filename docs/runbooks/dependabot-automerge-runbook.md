@@ -106,14 +106,31 @@ evidence for each open Dependabot PR:
      the type (requirement updates, indirect security updates), it is worked out
      from the "from A to B" line for that dependency in the same signed message.
 
-   Separately, every "from A to B" line in the message with plain `X.Y.Z`
-   versions must itself be an allowed change. The list and the text can disagree
-   when Dependabot updates a grouped PR in place; the larger change decides.
+   Separately, every "from A to B" line in the message must itself be an allowed
+   change. The list and the text can disagree, because Dependabot does not
+   rewrite the list when it updates a grouped PR in place; the larger change
+   decides. Versions of one to three numeric parts are compared. A line the job
+   cannot classify (a pre-release, a date version) holds the PR for a person.
+
+   **0.x versions.** The leftmost non-zero part of the old version is the
+   breaking tier, as Cargo and npm treat it: `0.43` to `0.44` counts as major
+   and waits for a person, although Dependabot labels it minor. `0.43.0` to
+   `0.43.1` is a patch and merges.
 
 Anything the planner cannot read counts as "not allowed", and the PR waits for a
 person.
 
 An approval counts only if it names the PR's current head commit.
+
+**Required checks.** The planner reads the state of each PR's *required* checks
+(optional checks are not consulted):
+
+- While an approved, armed, up-to-date PR has required checks running, no branch
+  is updated in that run. That PR is about to merge and would put the others
+  behind again, so an update now would spend a CI run for nothing.
+- A PR that is behind `main` and whose required checks have failed is not
+  updated; the run prints a warning naming the failed check. It needs a person.
+- An approved, armed PR whose required checks failed gets the same warning.
 
 **Security.** The job never checks out or executes repository or PR code. Do not
 add a `checkout` to this workflow.
@@ -123,8 +140,10 @@ add a `checkout` to this workflow.
   a second, the only one that may write workflow files, only when a branch
   update is about to happen. The catalog hub's approval token, minted from the
   same App, cannot write contents or workflow files.
-- An approval is bound to one commit. The head is read before and after; if the
-  branch moved, the approval is withdrawn.
+- An approval is bound to one commit, including the re-approval after a branch
+  update. The head is read before and after; unless the second read confirms
+  the branch still ends at that commit, the approval is withdrawn and the PR
+  disarmed.
 - A PR's content can never change the workflow that judges it: the job runs only
   on the default branch.
 - **The repo must require a review and dismiss stale reviews** (the org standard

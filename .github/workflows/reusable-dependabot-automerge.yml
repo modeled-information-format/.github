@@ -67,9 +67,13 @@ on:
           approve as a non-Dependabot identity and to update PR branches.
         required: false
 
+# Read-only. `checks` and `statuses` let the planning step see whether a PR's
+# REQUIRED checks are running or have failed.
 permissions:
   contents: read
   pull-requests: read
+  checks: read
+  statuses: read
 
 jobs:
   sweep:
@@ -162,24 +166,40 @@ jobs:
           #     to B" line for that dependency, and only when B is the listed
           #     version. Without a type the PR waits for a person.
           #
-          # (b) Every "from A to B" line of the message with plain X.Y.Z versions,
-          #     whatever the list says. The list and the text can disagree (a
-          #     grouped PR that Dependabot updated in place); the larger change
-          #     decides.
+          # (b) Every "from A to B" line of the message, whatever the list says.
+          #     The list and the text can disagree (Dependabot does not rewrite
+          #     the list when it updates a grouped PR in place); the larger change
+          #     decides. Versions of one to three numeric parts are compared; a
+          #     hash-to-hash line is left to check (a); anything else cannot be
+          #     classified and the PR waits for a person.
+          #
+          # In both, the leftmost NON-ZERO part of the old version is the breaking
+          # tier: 0.43 to 0.44 is major, as Cargo and npm treat it, although
+          # Dependabot labels it minor.
           cat >held.jq <<'JQ'
-          def triple: split(".") | map(tonumber);
+          def norm: gsub("`"; "") | sub("^[>=<~^v]+"; "");
+          def kind:
+            if test("^[0-9]+(\\.[0-9]+){0,2}$") and (test("^[0-9]{7,}$") | not) then "number"
+            elif test("^[0-9a-f]{7,64}$") then "hash"
+            else "other" end;
+          def triple: (split(".") | map(tonumber)) + [0, 0, 0] | .[0:3];
           def word($a; $b):
             ($a | triple) as $x | ($b | triple) as $y
-            | if $x[0] != $y[0] then "major" elif $x[1] != $y[1] then "minor" else "patch" end;
+            | if $x[0] != $y[0] then "major"
+              elif $x[1] != $y[1] then (if $x[0] == 0 then "major" else "minor" end)
+              elif $x[2] != $y[2] then (if $x[0] == 0 and $x[1] == 0 then "major" else "patch" end)
+              else "patch" end;
           def version_lines:
             [ $msg | split("\n")[]
               | . as $line
-              | capture("from [^0-9 ]*(?<a>[0-9]+\\.[0-9]+\\.[0-9]+) to [^0-9 ]*(?<b>[0-9]+\\.[0-9]+\\.[0-9]+)\\.?$")
-              | . + {line: $line, word: word(.a; .b)} ];
+              | capture("from (?<a>\\S+) to (?<b>\\S+)$")
+              | {line: $line, a: (.a | norm), b: (.b | sub("\\.$"; "") | norm)}
+              | . + {ka: (.a | kind), kb: (.b | kind)} ];
           def derived($n; $v):
             ( [ version_lines[]
+                | select(.ka == "number" and .kb == "number")
                 | select(.line | contains("`" + $n + "`") or contains(" " + $n + " "))
-                | select(.b == $v) | .word ] | unique ) as $w
+                | select(.b == $v) | word(.a; .b) ] | unique ) as $w
             | if ($w | length) == 1 then "semver-" + $w[0] else "" end;
           def allowed_word: . as $w | ($allowed | contains(" \($w) "));
           ( .[]
@@ -199,9 +219,57 @@ jobs:
                 | if ($w | allowed_word) then empty else "\($n): \($w)" end
               end ),
           ( version_lines[]
-            | select(.word | allowed_word | not)
-            | "the commit message says from \(.a) to \(.b): \(.word)" )
+            | if .ka == "number" and .kb == "number" then
+                word(.a; .b) as $w
+                | if ($w | allowed_word) then empty
+                  else "the commit message says from \(.a) to \(.b): \($w)" end
+              elif .ka == "hash" and .kb == "hash" then empty
+              else "the commit message has a version change this job cannot classify (from \(.a) to \(.b))"
+              end )
           JQ
+
+          # State of the REQUIRED checks on a PR's head commit: ok | pending |
+          # failed:<names> | unknown. Optional checks are not consulted.
+          cat >checks.jq <<'JQ'
+          [ .data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]?
+            | select(.isRequired == true)
+            | if .__typename == "CheckRun" then
+                { name: .name,
+                  state: (if .status != "COMPLETED" then "pending"
+                          elif (.conclusion | IN("SUCCESS", "NEUTRAL", "SKIPPED")) then "ok"
+                          else "failed" end) }
+              else
+                { name: .context,
+                  state: (if (.state | IN("PENDING", "EXPECTED")) then "pending"
+                          elif .state == "SUCCESS" then "ok"
+                          else "failed" end) }
+              end ]
+          | if any(.state == "failed") then
+              "failed:" + ([ .[] | select(.state == "failed") | .name ] | unique | join(","))
+            elif any(.state == "pending") then "pending"
+            else "ok" end
+          JQ
+          required_checks() {
+            local result
+            # shellcheck disable=SC2016 # GraphQL variables, not shell ones
+            result="$(retry gh api graphql \
+              -F owner="${REPO%%/*}" -F name="${REPO#*/}" -F number="$1" \
+              -f query='
+                query($owner: String!, $name: String!, $number: Int!) {
+                  repository(owner: $owner, name: $name) {
+                    pullRequest(number: $number) {
+                      commits(last: 1) { nodes { commit { statusCheckRollup {
+                        contexts(first: 100) { nodes {
+                          __typename
+                          ... on CheckRun { name status conclusion isRequired(pullRequestNumber: $number) }
+                          ... on StatusContext { context state isRequired(pullRequestNumber: $number) }
+                        } }
+                      } } } }
+                    }
+                  }
+                }')" || { echo unknown; return 0; }
+            jq -r -f checks.jq <<<"$result" 2>/dev/null || echo unknown
+          }
 
           fields=number,headRefOid,headRefName,isCrossRepository,mergeStateStatus,autoMergeRequest,reviewDecision,updatedAt
           # GitHub computes mergeStateStatus lazily; ask again while any is UNKNOWN.
@@ -218,6 +286,7 @@ jobs:
 
           # Plan line: action number head-sha merge-authors pushers behind updatedAt armed-by
           : >plan.txt
+          in_flight=""
           while read -r pr; do
             number="$(jq -r .number <<<"$pr")"
             head="$(jq -r .headRefOid <<<"$pr")"
@@ -256,7 +325,13 @@ jobs:
                 [ .[][] | select(.state == "APPROVED" and .commit_id == $head) ] | length > 0' <<<"$pages")"
             fi
             if [[ "$approved" == "true" && "$armed" == "true" && "$behind" == "0" ]]; then
-              continue # approved, armed, up to date: GitHub merges it when checks pass
+              # Approved, armed, up to date: GitHub merges it when checks pass.
+              state="$(required_checks "$number")"
+              case "$state" in
+                pending) in_flight="$in_flight #$number" ;;
+                failed:*) echo "::warning::#$number: approved and armed, but a required check failed (${state#failed:}); it needs a person." ;;
+              esac
+              continue
             fi
 
             if ! pages="$(retry gh api --paginate --slurp "repos/$REPO/pulls/$number/commits")"; then
@@ -287,12 +362,12 @@ jobs:
             elif [[ "$(jq -r '.[0].after // ""' <<<"$activity")" != "$head" ]]; then
               reason="the record of pushes to its branch does not end at its head commit"
             else
-              people="$(jq -r '[ .[].actor.login // "unknown"
+              people="$(jq -r '[ .[] | (.actor.login // "unknown")
                                  | select(endswith("[bot]") | not) ] | unique | join(",")' <<<"$activity")"
               if [[ -n "$people" ]]; then
                 reason="someone other than Dependabot pushed to its branch ($people)"
               fi
-              pushers="$(jq -r '[ .[].actor.login // "unknown"
+              pushers="$(jq -r '[ .[] | (.actor.login // "unknown")
                                   | select(. != "dependabot[bot]") ] | unique | join(",")' <<<"$activity")"
             fi
 
@@ -328,12 +403,12 @@ jobs:
               # Who made the branch updates. A person who resolves a conflict in
               # the web editor also produces a GitHub-signed merge, with content
               # nobody reviewed.
-              people="$(jq -r '[ .[1:][] | .author.login // "unknown"
+              people="$(jq -r '[ .[1:][] | (.author.login // "unknown")
                                  | select(endswith("[bot]") | not) ] | unique | join(",")' <<<"$commits")"
               if [[ -n "$people" ]]; then
                 reason="its branch was updated by a person ($people)"
               fi
-              authors="$(jq -r '[ .[1:][] | .author.login // "unknown" ] | unique | join(",")' <<<"$commits")"
+              authors="$(jq -r '[ .[1:][] | (.author.login // "unknown") ] | unique | join(",")' <<<"$commits")"
             fi
 
             # Evidence 3: what it updates, from the first commit's signed message.
@@ -373,13 +448,33 @@ jobs:
               continue
             fi
 
+            # A behind PR whose required checks already failed is not refreshed:
+            # another CI run would fail the same way. It needs a person.
+            if [[ "$behind" == "1" ]]; then
+              state="$(required_checks "$number")"
+              if [[ "$state" == failed:* ]]; then
+                echo "::warning::#$number: behind $BASE and a required check failed (${state#failed:}); not updating it. It needs a person."
+                behind=0
+              fi
+            fi
+
             if [[ "$approved" != "true" ]]; then action=approve
             elif [[ "$armed" != "true" ]]; then action=arm
-            else action=update
+            elif [[ "$behind" == "1" ]]; then action=update
+            else continue
             fi
             echo "#$number: allowed; plan: $action$([[ "$behind" == "1" && "$action" != "update" ]] && echo ', then update')."
             echo "$action $number $head ${authors:--} ${pushers:--} $behind $updated $armed_by" >>plan.txt
           done < <(jq -c '.[]' <<<"$prs")
+
+          # While an approved PR's required checks are running, it is about to
+          # merge and put every other PR behind again. Updating one now would
+          # spend a CI run for nothing, so no branch is updated in this run.
+          if [[ -n "$in_flight" ]]; then
+            echo "Required checks are running on$in_flight; no branch is updated in this run."
+            awk '$1 == "update" { next } { $6 = 0; print }' plan.txt >plan.next
+            mv plan.next plan.txt
+          fi
 
           echo "work=$(wc -l <plan.txt | tr -d ' ')" >>"$GITHUB_OUTPUT"
 
@@ -434,8 +529,10 @@ jobs:
           head_now() { retry gh api "repos/$REPO/pulls/$1" --jq .head.sha; }
 
           # Approve commit $2 of PR $1 and nothing else. The head is read before
-          # and after; if the branch moved, the approval is withdrawn and the PR
-          # disarmed, so a commit this run never examined is not left approved.
+          # and after. Unless the second read confirms the branch still ends at
+          # $2, the approval is withdrawn and the PR disarmed: a push that landed
+          # just before the approval was posted would not dismiss it, and a commit
+          # this run never examined must not be left approved. Fails closed.
           approve_bound() {
             local number="$1" sha="$2" review_id now
             now="$(head_now "$number")" || return 1
@@ -445,14 +542,13 @@ jobs:
             fi
             review_id="$(retry gh api --method POST "repos/$REPO/pulls/$number/reviews" \
               -f commit_id="$sha" -f event=APPROVE --jq .id)" || return 1
-            # If the head cannot be read now, keep the approval: it names $sha,
-            # and branch protection dismisses it if the branch has moved.
-            now="$(head_now "$number")" || return 0
+            now="$(head_now "$number")" || now="unreadable"
             if [[ "$now" != "$sha" ]]; then
-              echo "::warning::#$number: the branch moved while it was being approved; withdrawing the approval and disarming."
+              echo "::warning::#$number: could not confirm the branch still ends at $sha (head: $now); withdrawing the approval and disarming."
               retry gh api --method PUT "repos/$REPO/pulls/$number/reviews/$review_id/dismissals" \
-                -f message="The branch changed while this commit was being approved." \
-                -f event=DISMISS --silent || true
+                -f message="The branch could not be confirmed unchanged while this commit was being approved." \
+                -f event=DISMISS --silent \
+                || echo "::error::#$number: could not withdraw review $review_id; check this PR by hand."
               gh pr merge "$number" --repo "$REPO" --disable-auto || true
               return 1
             fi
@@ -562,6 +658,32 @@ jobs:
             [[ "$behind" == "0" ]]
           }
 
+          # Approve commit $2 of PR $1 and nothing else. The head is read before
+          # and after. Unless the second read confirms the branch still ends at
+          # $2, the approval is withdrawn and the PR disarmed: a push that landed
+          # just before the approval was posted would not dismiss it, and a commit
+          # this run never examined must not be left approved. Fails closed.
+          approve_bound() {
+            local number="$1" sha="$2" review_id now
+            now="$(head_now "$number")" || return 1
+            if [[ "$now" != "$sha" ]]; then
+              echo "#$number: the branch moved past $sha; left for the next run."
+              return 1
+            fi
+            review_id="$(retry gh api --method POST "repos/$REPO/pulls/$number/reviews" \
+              -f commit_id="$sha" -f event=APPROVE --jq .id)" || return 1
+            now="$(head_now "$number")" || now="unreadable"
+            if [[ "$now" != "$sha" ]]; then
+              echo "::warning::#$number: could not confirm the branch still ends at $sha (head: $now); withdrawing the approval and disarming."
+              retry gh api --method PUT "repos/$REPO/pulls/$number/reviews/$review_id/dismissals" \
+                -f message="The branch could not be confirmed unchanged while this commit was being approved." \
+                -f event=DISMISS --silent \
+                || echo "::error::#$number: could not withdraw review $review_id; check this PR by hand."
+              gh pr merge "$number" --repo "$REPO" --disable-auto || true
+              return 1
+            fi
+          }
+
           # ONE PR per run: each update costs a full CI run, and the merge it
           # leads to starts this job again for the next PR. A refused update is
           # skipped, so it cannot block the PRs after it.
@@ -593,9 +715,8 @@ jobs:
               exit 1
             fi
             echo "#$number: re-approving at $new_sha."
-            retry gh api --method POST "repos/$REPO/pulls/$number/reviews" \
-              -f commit_id="$new_sha" -f event=APPROVE --silent \
-              || echo "::warning::#$number: could not re-approve; the next run does."
+            approve_bound "$number" "$new_sha" \
+              || echo "::warning::#$number: not re-approved in this run; the next run looks at it again."
             exit 0
           done <sorted.txt
           echo "No PR was updated in this run."
