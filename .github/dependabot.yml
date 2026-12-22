@@ -14,6 +14,12 @@ updates:
     # approve, so nothing queues behind the strict up-to-date rule. Majors are
     # left out of the groups on purpose: each arrives alone and waits for a person.
     groups:
+      # init, analyze and upload-sarif must move together, majors included: a
+      # mixed-version CodeQL run fails. First matching group wins, so this one
+      # comes before `actions`.
+      codeql-action:
+        patterns:
+          - "github/codeql-action/*"
       org-pins:
         patterns:
           - "modeled-information-format/*"

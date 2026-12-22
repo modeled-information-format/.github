@@ -57,12 +57,13 @@
       ]
     },
     "automerge": {
-      "purpose": "Dependabot auto-approve and merge, and approving the catalog hub's own re-pin PRs. Neither Dependabot nor the catalog App can approve their own PR; this App supplies the non-author approval identity. Also reused (2026-07-12) by research-harness-template's monitor.yml/monitor-gate.yml (research-harness-template's own ADR-0019, distinct from this org's ADR-019; Epic #416): its contents:write + pull_requests:write is the same set those workflows need to commit a monitoring review branch and open/merge-gate its PR, so no new app was provisioned.",
+      "purpose": "Dependabot auto-approve and merge, and approving the catalog hub's own re-pin PRs. Neither Dependabot nor the catalog App can approve their own PR; this App supplies the non-author approval identity. workflows:write (added 2026-12-22) exists for one call only: the Dependabot auto-merge refresh job brings an approved Dependabot PR up to date with main, and GitHub refuses a branch update by an App across a change under .github/workflows without it. The key is stored twice under the same name: as an org Actions secret and as an org Dependabot secret, because a run Dependabot triggers reads only Dependabot secrets. Also reused (2026-07-12) by research-harness-template's monitor.yml/monitor-gate.yml (research-harness-template's own ADR-0019, distinct from this org's ADR-019; Epic #416): its contents:write + pull_requests:write is the same set those workflows need to commit a monitoring review branch and open/merge-gate its PR, so no new app was provisioned.",
       "id_variable": "AUTOMERGE_CLIENT_APP_ID",
       "key_secret": "AUTOMERGE_CLIENT_APP_PRIVATE_KEY",
       "permissions": {
         "contents": "write",
-        "pull_requests": "write"
+        "pull_requests": "write",
+        "workflows": "write"
       },
       "install_on": "all",
       "consumers": [

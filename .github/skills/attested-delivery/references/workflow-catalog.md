@@ -68,12 +68,14 @@ optional local labels to the calling repository, via `github-label-sync`.
 
 ### `${CLAUDE_PLUGIN_ROOT}/workflows/reusable-dependabot-automerge.yml` — Dependabot auto-merge
 Approve + enable auto-merge for Dependabot PRs whose every updated dependency is
-allowed (patch and minor by default, plus re-pins with no semver type; major stays
-manual), and keep armed PRs up to date so they merge without a person. Approval
-comes from the org automerge App because Dependabot cannot approve its own PR.
+allowed (patch and minor, SHA re-pins of this org's own actions and workflows,
+and image digest bumps by default; major stays manual), and keep approved PRs up
+to date so they merge without a person. Approval comes from the org automerge App
+because Dependabot cannot approve its own PR.
 
 - **Inputs:** `update-types` (string, default `patch minor`); `unversioned`
-  (string `all` | `org` | `none`, default `all` — SHA re-pins and digest bumps);
+  (string `org` | `all` | `none`, default `org` — which SHA re-pins to allow);
+  `digests` (boolean, default `true` — container image digest bumps);
   `merge-method` (string, default `squash`).
 - **Secrets:** `app-private-key` — org automerge App private key (its Client ID
   is in `vars.AUTOMERGE_CLIENT_APP_ID`). It must exist under the same name,
@@ -81,9 +83,10 @@ comes from the org automerge App because Dependabot cannot approve its own PR.
   the org Actions secrets. **Outputs:** none.
 - **Permissions:** `contents: read`, `pull-requests: read`, `checks: read`,
   `statuses: read` (writes use the minted App token, not `GITHUB_TOKEN`).
-- **Jobs:** `automerge` (on `pull_request`, Dependabot's own pushes only) and
-  `refresh` (on `push` to the default branch: updates and re-approves one armed,
-  green, behind Dependabot PR).
+- **Jobs:** `automerge` (on `pull_request`, Dependabot's own pushes only;
+  approves the examined commit, or disarms auto-merge when not allowed) and
+  `refresh` (on `push` to the default branch: updates and re-approves one
+  approved, armed, green, behind Dependabot PR).
 - **Trigger:** callers use `pull_request` and `push` to the default branch.
   Never `pull_request_target`: GitHub blocks it on public repositories by
   default, and the run ends in `startup_failure`. Neither job checks out code.

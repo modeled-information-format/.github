@@ -3,8 +3,10 @@
 This runbook defines how every `modeled-information-format` repo **merges
 Dependabot updates without a person** once their required checks are green, and
 how to roll the mechanism out to a repo. A patch or minor bump, a SHA re-pin of
-an org reusable workflow, or an image digest bump that passes CI merges itself.
-Major bumps stay manual.
+one of this org's own actions or reusable workflows, or a container image digest
+bump that passes CI merges itself. Major bumps stay manual, and so does a SHA
+re-pin of a third-party action (an action pinned to an untagged commit follows
+branch commits, which nobody released).
 
 ## Why it's needed
 
@@ -41,12 +43,14 @@ across 10 repos.
 
 | Element | Choice | Why |
 | --- | --- | --- |
-| Scope | **patch + minor + re-pins without a semver type** | Low risk and gated by the required checks; major keeps a human in the loop. Every dependency in a grouped PR must be allowed, or the whole PR waits. |
-| Gate | `dependabot/fetch-metadata` | Reads each updated dependency's semver `update-type`. A SHA re-pin or digest bump has none. |
+| Scope | **patch + minor + org SHA re-pins + image digest bumps** | Low risk and gated by the required checks; major keeps a human in the loop. Every dependency in a grouped PR must be allowed, or the whole PR waits. |
+| Gate | `dependabot/fetch-metadata` | Reads each updated dependency. A re-pin is recognised by the shape of its new version (a 40-character SHA, or a sha256 digest in the docker ecosystem), not by a missing `update-type`: the action invents a type when it can parse the old version, and two SHAs that start with a digit compare as "major". |
 | Approver | **org automerge App** | Dependabot can't approve its own PR; the App's review satisfies the required 1 review. A merge made with the App token also triggers the `push` workflows on `main`, which a `GITHUB_TOKEN` merge does not. |
 | Trigger | `pull_request` + `push` to `main` | See *The trigger* below. |
-| Merge | `gh pr merge --auto --squash` | Waits for required checks + up-to-date branch, then merges. |
-| Refresh | job `refresh`, on `push` to `main` | Updates **one** armed, green, behind Dependabot PR and re-approves it. The merge it leads to triggers the job again, so a queue drains one PR at a time. |
+| Approval | reviews API with `commit_id` | The approval and the merge request both name the commit the run examined. If the branch moved while the run was queued, nothing unexamined is approved. |
+| Merge | `gh pr merge --auto --squash --match-head-commit` | Waits for required checks + up-to-date branch, then merges. |
+| Disarm | `gh pr merge --disable-auto` | A PR that is no longer allowed (Dependabot added a major to a group) is disarmed, so it cannot merge on an old decision. |
+| Refresh | job `refresh`, on `push` to `main` | Updates **one** approved, armed, green, behind Dependabot PR and re-approves it. The merge it leads to triggers the job again, so a queue drains one PR at a time. |
 
 ### The trigger — never `pull_request_target`
 
@@ -77,26 +81,37 @@ Both are visible to all repositories. If the Dependabot one is missing, the
 the `refresh` job warns and does nothing.
 
 **Security.** Neither job checks out or executes repository or PR code; both only
-read metadata and call `gh`. The `automerge` job runs only when the PR author
-**and** the pusher are `dependabot[bot]`, so a commit that anyone else pushes onto
-a Dependabot branch is never approved. The `refresh` job only touches a PR whose
-every commit was written by Dependabot or by the App's own earlier update. Do not
-add a `checkout` to this workflow. Under `pull_request` the workflow file is read
-from the PR, so a Dependabot PR that bumps an action used here runs the new
-version; that is why major bumps and third-party owners stay behind the required
-checks and `pin-check`.
+read metadata and call `gh`. Do not add a `checkout` to this workflow.
+
+- The `automerge` job runs only when the PR author **and** the pusher are
+  `dependabot[bot]`, and it approves the exact commit that triggered it.
+- The `refresh` job picks only a PR that is **approved on its current head** and
+  armed. That approval is the evidence that the gate, or a person, accepted
+  exactly that commit: branch protection dismisses a review on any later push.
+  Git author names are not consulted, because anyone who can push can set them.
+- After updating a branch, `refresh` approves the new head only if it is the
+  merge GitHub itself made: two parents, the first being the approved commit,
+  with a signature GitHub verified and `web-flow` as committer.
+- `refresh` selects with the run's read-only token. The App key is loaded only
+  when there is a PR to update.
+- This design depends on `dismiss_stale_reviews` being on (the org standard in
+  `branch-protection.sh`). Do not roll the workflow out to a repo without it.
+- Under `pull_request` the workflow file is read from the PR, so a Dependabot PR
+  that bumps an action used here runs the new version. Major bumps and
+  third-party SHA re-pins are held for a person for that reason.
 
 **Actions bumps stay pinned.** Dependabot's `github-actions` updates remain
 SHA-pinned and are still gated by `pin-check`; auto-merge does not relax that.
 
-### Limit of the refresh job
+### Why the App has `workflows: write`
 
 GitHub refuses a branch update made by an App when the base branch changed a file
-under `.github/workflows` and the App has no `workflows` permission. The
-automerge App has `contents: write` and `pull_requests: write` only. In that case
-the job prints a warning and leaves the PR; comment `@dependabot rebase` on it.
-Grouping keeps this rare, because a repo seldom has more than one Dependabot PR
-open per ecosystem.
+under `.github/workflows` and the App has no `workflows` permission. Every
+`github-actions` Dependabot merge changes such a file, so without the permission
+the refresh job would fail in its most common case. The automerge App therefore
+has `contents: write`, `pull_requests: write` and `workflows: write`
+(`auth/apps.json`). If an update is still refused, the job warns, skips that PR
+and tries the next one; comment `@dependabot rebase` on the skipped PR.
 
 ## Grouping
 
@@ -105,6 +120,8 @@ arrives per week instead of one per dependency:
 
 ```yaml
     groups:
+      codeql-action:                 # github-actions only; every update type,
+        patterns: ["github/codeql-action/*"]   # so init/analyze/upload-sarif move together
       org-pins:                      # github-actions only
         patterns: ["modeled-information-format/*"]
       actions:                       # or npm / cargo / pip
@@ -114,7 +131,10 @@ arrives per week instead of one per dependency:
 ```
 
 Majors are left out of the groups on purpose: each arrives as its own PR and
-waits for a person, without holding the grouped PR back.
+waits for a person, without holding the grouped PR back. The exception is a set
+of actions that must share one version, such as `github/codeql-action/*`: give it
+its own group with no `update-types` filter, placed first (the first matching
+group wins).
 
 ## Roll out to a repo
 
@@ -167,8 +187,8 @@ An allowed PR auto-approves + auto-merges once required checks are green; a
 
 ## Prerequisites
 
-The org automerge App must have `pull_requests: write`
-and `contents: write` and be installed org-wide (it is — verify with
+The org automerge App must have `pull_requests: write`,
+`contents: write` and `workflows: write`, and be installed org-wide (it is — verify with
 `GET /orgs/modeled-information-format/installation` via an App JWT if in doubt;
 its `repository_selection` is `all` for an org-wide install). Its approval is what
 satisfies branch
