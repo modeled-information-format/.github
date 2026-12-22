@@ -78,7 +78,17 @@ ordinary Actions secret `AUTOMERGE_CLIENT_APP_PRIVATE_KEY`, and the job runs onl
 on the default branch, so it always runs the workflow as it is on `main` (a
 manual run started from another branch is skipped). A scheduled event carries
 no repository details, so the workflow reads the default branch from the API
-and never from `github.event.repository`. The cost is a delay: a new Dependabot PR is
+and never from `github.event.repository`.
+
+**What starts a run.** `push` to `main` (each merge starts the next PR);
+`workflow_run`, when one of the repo's pull-request workflows completes, which
+is what picks up a newly opened Dependabot PR; `schedule`, a backstop only,
+because GitHub delivers schedules hours late in this org; and
+`workflow_dispatch`. A `workflow_run` run has the Actions secrets whoever
+opened the PR whose CI finished. That is safe because the job reads nothing
+from the triggering run; it lists the open Dependabot PRs and judges each from
+its own evidence. Keep it that way: never read `github.event.workflow_run` in
+this workflow. The cost is a delay: a new Dependabot PR is
 approved within 15 minutes, not at once.
 
 ### How a PR is judged
@@ -229,6 +239,7 @@ group wins).
 #    .github/workflows/dependabot-automerge.yml
 #      on:
 #        push: { branches: [main] }
+#        workflow_run: { workflows: [<this repo's PR workflows>], types: [completed] }
 #        schedule: [{ cron: '<0-14>-59/15 * * * *' }]
 #        workflow_dispatch:
 #      permissions: { contents: read, pull-requests: read, checks: read, statuses: read }
