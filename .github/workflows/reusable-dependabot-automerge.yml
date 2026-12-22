@@ -1,16 +1,31 @@
 ---
 name: Reusable / Dependabot auto-merge
 
-# Approve + enable auto-merge for Dependabot PRs whose semver update type is in the
-# allowed set (default: patch only; minor/major stay manual). Dependabot cannot
-# approve its own PR, so the required review is satisfied by the org automerge App (its
-# Client ID is in vars.AUTOMERGE_CLIENT_APP_ID; pass its private key as the
-# app-private-key secret).
+# Approve + enable auto-merge for Dependabot PRs whose every updated dependency is
+# in the allowed set (default: semver patch and minor, plus re-pins that carry no
+# semver type — a SHA re-pin of an org reusable workflow, an image digest bump;
+# major stays manual). Dependabot cannot approve its own PR, so the required
+# review comes from the org automerge App (its Client ID is in
+# vars.AUTOMERGE_CLIENT_APP_ID; pass its private key as the app-private-key secret).
 #
-# Callers MUST trigger on `pull_request_target` — Dependabot's own `pull_request`
-# runs get a read-only token with NO secrets, so the App key is unreachable there.
-# This job never checks out or executes PR head code; it only reads metadata and
-# calls `gh`, so running in the privileged `pull_request_target` context is safe.
+# Callers trigger on TWO events:
+#
+#   pull_request (opened, synchronize, reopened)  -> job `automerge`
+#     A run Dependabot triggers reads ONLY the Dependabot secrets store, never the
+#     Actions one. The App key must therefore ALSO exist as an org *Dependabot*
+#     secret with the same name, AUTOMERGE_CLIENT_APP_PRIVATE_KEY. Do NOT use
+#     `pull_request_target`: GitHub blocks that event on public repositories by
+#     default, and every run then ends in startup_failure before a job starts.
+#
+#   push (default branch)                         -> job `refresh`
+#     Branch protection is strict (branch must be up to date) and dismisses stale
+#     reviews. Each merge leaves every other armed Dependabot PR BEHIND, where
+#     auto-merge waits forever. This job brings ONE armed, green, behind PR up to
+#     date and re-approves it, so a queue of PRs drains itself one at a time. It
+#     runs as the pusher, so it reads the *Actions* secret of the same name.
+#
+# Neither job checks out or executes repository or PR code; both only read
+# metadata and call `gh`.
 
 on:
   workflow_call:
@@ -19,7 +34,14 @@ on:
         description: 'Space/comma list of semver update types to auto-merge: patch, minor, major.'
         required: false
         type: string
-        default: 'patch'
+        default: 'patch minor'
+      unversioned:
+        description: >-
+          Which updates WITHOUT a semver type (SHA re-pin, image digest bump) to
+          auto-merge: all | org (only dependencies owned by this org) | none.
+        required: false
+        type: string
+        default: 'all'
       merge-method:
         description: 'Merge method: squash | merge | rebase.'
         required: false
@@ -30,8 +52,9 @@ on:
         description: >-
           Private key of the org automerge GitHub App (its Client ID is in
           vars.AUTOMERGE_CLIENT_APP_ID). Used to approve the PR as a non-Dependabot
-          identity so the required review is satisfied.
-        required: true
+          identity so the required review is satisfied. Must be provisioned in BOTH
+          the Dependabot and the Actions secrets stores (see the header).
+        required: false
 
 permissions:
   contents: read
@@ -40,15 +63,81 @@ permissions:
 jobs:
   automerge:
     name: Approve + auto-merge (allowed update types)
-    if: ${{ github.actor == 'dependabot[bot]' }}
+    # Both conditions: the PR is Dependabot's AND this push came from Dependabot.
+    # A commit someone else pushes onto a Dependabot branch is never approved.
+    if: >-
+      ${{ github.event_name == 'pull_request'
+          && github.event.pull_request.user.login == 'dependabot[bot]'
+          && github.actor == 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     steps:
+      - name: Require the App key (Dependabot secrets store)
+        env:
+          APP_KEY: ${{ secrets.app-private-key }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APP_KEY" ]]; then
+            echo "::error::The automerge App key is empty. Runs triggered by Dependabot read only Dependabot secrets: add AUTOMERGE_CLIENT_APP_PRIVATE_KEY as an organization Dependabot secret (Settings > Secrets and variables > Dependabot), visible to this repository."
+            exit 1
+          fi
+
       - name: Fetch Dependabot metadata
         id: meta
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
+      - name: Decide eligibility (every updated dependency must be allowed)
+        id: gate
+        env:
+          DEPS_JSON: ${{ steps.meta.outputs.updated-dependencies-json }}
+          ALLOWED: ${{ inputs.update-types }}
+          UNVERSIONED: ${{ inputs.unversioned }}
+          MERGE_METHOD: ${{ inputs.merge-method }}
+          ORG_PREFIX: ${{ github.repository_owner }}/
+        run: |
+          set -euo pipefail
+          # Fail fast on invalid inputs before any approval.
+          case "$MERGE_METHOD" in
+            squash|merge|rebase) ;;
+            *) echo "::error::Invalid merge-method '$MERGE_METHOD' (expected squash|merge|rebase)."; exit 1 ;;
+          esac
+          case "$UNVERSIONED" in
+            all|org|none) ;;
+            *) echo "::error::Invalid unversioned '$UNVERSIONED' (expected all|org|none)."; exit 1 ;;
+          esac
+          count="$(jq 'length' <<<"${DEPS_JSON:-[]}")"
+          if [[ "$count" -eq 0 ]]; then
+            echo "::error::Dependabot metadata lists no updated dependencies; refusing to approve."
+            exit 1
+          fi
+          # One line per dependency that is NOT allowed. fetch-metadata gives
+          # version-update:semver-* and security-update:semver-*; a SHA or digest
+          # re-pin has no updateType at all.
+          held="$(jq -r \
+            --arg allowed " ${ALLOWED//,/ } " \
+            --arg unversioned "$UNVERSIONED" \
+            --arg org "$ORG_PREFIX" '
+            .[]
+            | (.updateType // "") as $t
+            | .dependencyName as $n
+            | if $t == "" then
+                if $unversioned == "all" or ($unversioned == "org" and ($n | startswith($org)))
+                then empty else "\($n): re-pin without a semver type" end
+              else
+                ($t | sub("^.*semver-"; "")) as $w
+                | if ($allowed | contains(" \($w) ")) then empty else "\($n): \($w)" end
+              end' <<<"$DEPS_JSON")"
+          if [[ -n "$held" ]]; then
+            echo "Not auto-merging; these updates need a person (allowed: '$ALLOWED', unversioned: '$UNVERSIONED'):"
+            echo "$held"
+            echo "eligible=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "All $count updated dependencies are allowed."
+            echo "eligible=true" >>"$GITHUB_OUTPUT"
+          fi
+
       - name: Mint org App token (approval identity; Dependabot can't approve itself)
         id: app
+        if: ${{ steps.gate.outputs.eligible == 'true' }}
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.AUTOMERGE_CLIENT_APP_ID }}
@@ -56,33 +145,127 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
 
-      - name: Approve and enable auto-merge for allowed update types
+      - name: Approve and enable auto-merge
+        if: ${{ steps.gate.outputs.eligible == 'true' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
-          ALLOWED: ${{ inputs.update-types }}
           MERGE_METHOD: ${{ inputs.merge-method }}
         run: |
           set -euo pipefail
-          # Fail fast on an invalid merge method before any approval.
-          case "$MERGE_METHOD" in
-            squash|merge|rebase) ;;
-            *) echo "Invalid merge-method '$MERGE_METHOD' (expected squash|merge|rebase)." >&2; exit 1 ;;
-          esac
-          # fetch-metadata emits version-update:semver-* and, for security fixes,
-          # security-update:semver-* — match the semver suffix so both are handled.
-          case "$UPDATE_TYPE" in
-            *semver-patch) word="patch" ;;
-            *semver-minor) word="minor" ;;
-            *semver-major) word="major" ;;
-            *) word="unknown" ;;
-          esac
-          allow_list=" ${ALLOWED//,/ } "
-          if [[ "$allow_list" != *" $word "* ]]; then
-            echo "Update type '$word' ($UPDATE_TYPE) not in allowed set '$ALLOWED' — leaving for manual merge."
-            exit 0
-          fi
-          echo "Allowed $word update — approving and enabling --auto ($MERGE_METHOD): $PR_URL"
+          echo "Approving and enabling --auto ($MERGE_METHOD): $PR_URL"
           gh pr review --approve "$PR_URL"
           gh pr merge --auto --"$MERGE_METHOD" "$PR_URL"
+
+  refresh:
+    name: Bring one armed Dependabot PR up to date
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    # Reads (PR list, check results) use the run's own read-only token; only the
+    # update and the approval use the App token.
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    concurrency:
+      group: dependabot-automerge-refresh-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Skip when the App key is not provisioned (Actions secrets store)
+        id: key
+        env:
+          APP_KEY: ${{ secrets.app-private-key }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APP_KEY" ]]; then
+            echo "::warning::The automerge App key is empty in the Actions secrets store; skipping the refresh."
+            echo "present=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "present=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint org App token
+        id: app
+        if: ${{ steps.key.outputs.present == 'true' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AUTOMERGE_CLIENT_APP_ID }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      - name: Update and re-approve the oldest armed, green, behind PR
+        if: ${{ steps.key.outputs.present == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          APP_LOGIN: ${{ steps.app.outputs.app-slug }}[bot]
+        run: |
+          set -euo pipefail
+          fields=number,headRefOid,mergeStateStatus,autoMergeRequest,statusCheckRollup,commits
+
+          # GitHub computes mergeStateStatus lazily; ask again while any is UNKNOWN.
+          prs='[]'
+          for attempt in 1 2 3 4 5; do
+            prs="$(gh pr list --repo "$REPO" --author 'app/dependabot' --state open \
+              --limit 30 --json "$fields")"
+            if [[ "$(jq '[.[] | select(.mergeStateStatus == "UNKNOWN")] | length' <<<"$prs")" -eq 0 ]]; then
+              break
+            fi
+            echo "Merge state not computed yet (attempt $attempt); waiting."
+            sleep 10
+          done
+
+          # Candidate: auto-merge already armed (so the eligibility gate passed, or a
+          # maintainer armed it), behind the base, no failed check, and every commit
+          # written by Dependabot or by this App's earlier update. A commit from
+          # anyone else disqualifies the PR: it must be reviewed by a person.
+          # Oldest first, and only ONE: each update costs a full CI run, and the
+          # merge it leads to triggers this job again for the next PR.
+          pick="$(jq -r --arg app "$APP_LOGIN" '
+            [ .[]
+              | select(.autoMergeRequest != null)
+              | select(.mergeStateStatus == "BEHIND")
+              | select([.statusCheckRollup[]?
+                        | (.conclusion // .state // "")
+                        | select(IN("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED",
+                                    "ACTION_REQUIRED", "STARTUP_FAILURE"))]
+                       | length == 0)
+              | select([.commits[]?.authors[]?.login]
+                       | length > 0 and all(. == "dependabot[bot]" or . == $app))
+            ]
+            | sort_by(.number)
+            | .[0]
+            | if . == null then "" else "\(.number) \(.headRefOid)" end' <<<"$prs")"
+
+          if [[ -z "$pick" ]]; then
+            echo "No armed, green, behind Dependabot PR to update."
+            exit 0
+          fi
+          read -r number old_sha <<<"$pick"
+          echo "Updating #$number (head $old_sha) with the base branch."
+          # GitHub refuses this when the base branch changed a workflow file and the
+          # App has no `workflows` permission. That is not an error of this run:
+          # report it and leave the PR for a person (or for Dependabot's next run).
+          if ! GH_TOKEN="$APP_TOKEN" gh pr update-branch "$number" --repo "$REPO"; then
+            echo "::warning::Could not update #$number. If the base branch changed a file under .github/workflows, the automerge App needs the 'workflows: write' permission to do this; otherwise comment '@dependabot rebase' on the PR."
+            exit 0
+          fi
+
+          # The update is asynchronous, and it dismisses the earlier approval. Wait
+          # for the new head so the fresh approval lands on it, not on the old one.
+          new_sha="$old_sha"
+          for attempt in $(seq 1 30); do
+            new_sha="$(gh pr view "$number" --repo "$REPO" --json headRefOid --jq .headRefOid)"
+            [[ "$new_sha" != "$old_sha" ]] && break
+            sleep 4
+          done
+          if [[ "$new_sha" == "$old_sha" ]]; then
+            echo "::error::#$number did not get a new head commit after the update; not approving."
+            exit 1
+          fi
+          echo "Re-approving #$number at $new_sha."
+          GH_TOKEN="$APP_TOKEN" gh api --method POST "repos/$REPO/pulls/$number/reviews" \
+            -f commit_id="$new_sha" -f event=APPROVE >/dev/null

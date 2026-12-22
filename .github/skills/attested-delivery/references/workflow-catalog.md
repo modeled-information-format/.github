@@ -67,18 +67,26 @@ optional local labels to the calling repository, via `github-label-sync`.
   CLI via `npx`, pinned `3.0.0`, not a `uses:` action).
 
 ### `${CLAUDE_PLUGIN_ROOT}/workflows/reusable-dependabot-automerge.yml` — Dependabot auto-merge
-Approve + enable auto-merge for Dependabot PRs whose semver update type is in the
-allowed set (patch only by default; minor/major stay manual). Approval comes from
-the org automerge App because Dependabot cannot approve its own PR.
+Approve + enable auto-merge for Dependabot PRs whose every updated dependency is
+allowed (patch and minor by default, plus re-pins with no semver type; major stays
+manual), and keep armed PRs up to date so they merge without a person. Approval
+comes from the org automerge App because Dependabot cannot approve its own PR.
 
-- **Inputs:** `update-types` (string, default `patch`); `merge-method` (string,
-  default `squash`).
-- **Secrets:** `app-private-key` (required) — org automerge App private key (its Client ID
-  is in `vars.AUTOMERGE_CLIENT_APP_ID`). **Outputs:** none.
-- **Permissions:** `contents: read`, `pull-requests: read` (writes use the minted
-  App token, not `GITHUB_TOKEN`).
-- **Trigger:** callers MUST use `pull_request_target` (Dependabot's `pull_request`
-  runs have no secrets); the job never checks out PR head code.
+- **Inputs:** `update-types` (string, default `patch minor`); `unversioned`
+  (string `all` | `org` | `none`, default `all` — SHA re-pins and digest bumps);
+  `merge-method` (string, default `squash`).
+- **Secrets:** `app-private-key` — org automerge App private key (its Client ID
+  is in `vars.AUTOMERGE_CLIENT_APP_ID`). It must exist under the same name,
+  `AUTOMERGE_CLIENT_APP_PRIVATE_KEY`, in **both** the org Dependabot secrets and
+  the org Actions secrets. **Outputs:** none.
+- **Permissions:** `contents: read`, `pull-requests: read`, `checks: read`,
+  `statuses: read` (writes use the minted App token, not `GITHUB_TOKEN`).
+- **Jobs:** `automerge` (on `pull_request`, Dependabot's own pushes only) and
+  `refresh` (on `push` to the default branch: updates and re-approves one armed,
+  green, behind Dependabot PR).
+- **Trigger:** callers use `pull_request` and `push` to the default branch.
+  Never `pull_request_target`: GitHub blocks it on public repositories by
+  default, and the run ends in `startup_failure`. Neither job checks out code.
 - **Allow-list:** `dependabot/fetch-metadata@*` (already listed); `actions/create-github-app-token`.
 
 ### `${CLAUDE_PLUGIN_ROOT}/workflows/reusable-attest-scan.yml` — the attestation seam

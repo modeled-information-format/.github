@@ -10,9 +10,18 @@ updates:
       - "area/ci"
     commit-message:
       prefix: "ci"
+    # One PR per week, not one per action. Auto-merge then has a single PR to
+    # approve, so nothing queues behind the strict up-to-date rule. Majors are
+    # left out of the groups on purpose: each arrives alone and waits for a person.
     groups:
-      # init/analyze/upload-sarif must move together: CodeQL fails the job when
-      # steps in one workflow run different codeql-action versions.
-      codeql-action:
+      org-pins:
         patterns:
-          - "github/codeql-action/*"
+          - "modeled-information-format/*"
+      actions:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "modeled-information-format/*"
+        update-types:
+          - "minor"
+          - "patch"
