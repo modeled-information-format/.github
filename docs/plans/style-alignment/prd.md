@@ -54,13 +54,25 @@ An audit of all 20 org repositories on 2026-12-23 found that they do not:
   (tutorials, how-to, reference, explanation), seven have some, six have none.
 - **Sites run different framework versions.** Astro 6.4 to 7.5 and Starlight
   0.40 to 0.43.
-- **The rules are not written down in the org.** The brand rules exist only as
-  a skill in one maintainer's workspace. No repository holds them, so no
-  contributor or check can read them.
+- **The brand rules are in no repository.** They exist only as the `mif-brand`
+  skill in one maintainer's workspace, so no contributor or check can read
+  them.
+- **The written rules that do exist disagree with practice.** The
+  `project-standards` plugin in `claude-code-plugins` states a decision record
+  folder, a tutorial folder name and a README shape that differ from what `MIF`
+  does.
 
 A reader moving between two MIF sites sees two different products. A contributor
 has no page that says what the style is, and no check tells them when they break
 it.
+
+## Principle
+
+The standard is inherited, not invented. Each rule below is written down from
+what `MIF` and the existing sites already do. Where existing repositories
+disagree with each other, the owner picked one existing practice. Where the
+existing practice has a gap, such as light-theme accents, the rule improves it.
+The result is then applied to every repository.
 
 ## Goals & Success Metrics
 
@@ -69,10 +81,10 @@ it.
   the canonical file.
 - Every public repository with documentation publishes it on a branded site: 13
   sites after this work, up from 10.
-- One written style guide is published on the org docs site and is the only
-  place the rules are stated.
-- Decision records live in one folder name, in Structured MADR format, in every
-  repository that has them.
+- One `STYLE-GUIDE.md` in `.github` is the only place the rules are stated, and
+  the org docs site publishes it.
+- Decision records live at `docs/adr/ADR-NNN-title.md`, in Structured MADR
+  format, in every repository that has them.
 
 ## Users / Personas
 
@@ -107,8 +119,9 @@ hex color; they SHALL reference a CSS custom property.
 1.5 Every site SHALL use the chevron-M logo and favicon, except `structured-madr`,
 which SHALL keep its own name, domain and logo and apply requirement 1.3.
 
-1.6 Every repository README SHALL open with the project name and the brand mark
-or, for `structured-madr`, its own mark.
+1.6 Every repository README SHALL open as the `MIF` README does: the social
+preview image, the project name as the title, then the badge row. For
+`structured-madr` the image SHALL be its own.
 
 ### 2. Voice and wording
 
@@ -140,8 +153,10 @@ from the brand tokens.
 
 ### 4. Repository files and lint
 
-4.1 Every repository SHALL contain `README.md`, `CONTRIBUTING.md`, `SECURITY.md`,
-`LICENSE`, `.editorconfig` and a markdownlint configuration.
+4.1 Every repository SHALL contain the root files `MIF` has: `README.md`,
+`CONTRIBUTING.md`, `SECURITY.md`, `LICENSE`, `CHANGELOG.md` and a markdownlint
+configuration. It SHALL also contain `.editorconfig`, which `mif-rs` and
+`mnemonic` have and `MIF` gains.
 
 4.2 The `.editorconfig` and markdownlint configuration SHALL be the same in
 every repository, copied from `.github`.
@@ -151,8 +166,9 @@ every repository, copied from `.github`.
 
 ### 5. Decision records
 
-5.1 Every repository that has decision records SHALL keep them in one folder
-name, the same in every repository.
+5.1 Every repository that has decision records SHALL keep them at
+`docs/adr/ADR-NNN-kebab-title.md`, numbered in sequence from 001. This is the
+file naming `MIF` uses, in the folder most repositories use.
 
 5.2 Decision records SHALL be in Structured MADR format and pass the
 `structured-madr` validator.
@@ -163,7 +179,7 @@ be updated in the same pull request.
 ### 6. Docs folder layout
 
 6.1 Every repository with documentation SHALL arrange it in the four Diataxis
-folders: `tutorials`, `how-to`, `reference`, `explanation`.
+folders, named exactly `tutorials`, `how-to`, `reference` and `explanation`.
 
 6.2 A repository SHALL NOT contain an empty Diataxis folder; a folder is created
 when the first document of that kind exists.
@@ -175,7 +191,8 @@ when the first document of that kind exists.
 7.2 WHEN a pull request is opened, the `style-gate` workflow SHALL fail IF a
 copy of `mif-brand.css` differs from the canonical file, a hard-coded hex color
 appears outside it, a banned word appears, a decision record sits outside the
-agreed folder, or a file required by 4.1 is missing.
+`docs/adr` or is misnamed, a Diataxis folder has another name, or a file
+required by 4.1 is missing.
 
 7.3 WHEN the `style-gate` workflow fails, it SHALL name the file, the line and
 the rule broken.
@@ -185,11 +202,18 @@ every action pinned to a commit SHA.
 
 ### 8. Written style guide
 
-8.1 The `.github` repository SHALL hold one style guide stating every rule in
+8.1 The `.github` repository SHALL hold `STYLE-GUIDE.md`, stating every rule in
 sections 1 to 6, and the org docs site SHALL publish it.
 
-8.2 No other document SHALL restate a style rule; it SHALL link to the style
-guide.
+8.2 The `mif-brand` skill SHALL move into the `.github` repository unchanged,
+with its tokens, brand reference and assets, and `STYLE-GUIDE.md` SHALL link to
+it for exact values.
+
+8.3 No other document SHALL restate a style rule; it SHALL link to
+`STYLE-GUIDE.md`.
+
+8.4 WHERE the `project-standards` plugin states a rule that differs from
+`STYLE-GUIDE.md`, the plugin and its audit SHALL be changed to agree.
 
 ### 9. Delivery
 
@@ -215,6 +239,8 @@ merged.
     an org repository.
   - Changing the brand itself: colors, type, logo and voice rules stay as they
     are.
+  - The `project-standards` rules outside this document's nine sections, such
+    as its CI, testing and language rules.
   - Replacing the Structured MADR name, domain or logo.
   - Rewriting documentation content beyond what the wording rules require.
   - A site for any private repository.
@@ -224,8 +250,9 @@ merged.
 ## Milestones
 
 - **M1: the plan.** This document and its task list merged in `.github`.
-- **M2: the shared standard.** Canonical stylesheet, style guide, `style-gate`
-  workflow and the decision record for both, merged in `.github`.
+- **M2: the shared standard.** The `mif-brand` skill, canonical stylesheet,
+  `STYLE-GUIDE.md`, `style-gate` workflow and a decision record for them,
+  merged in `.github`.
 - **M3: sites that already carry the brand.** `MIF`, `doc-site`,
   `claude-code-plugins`, `mif-docs-plugin`, `ontologies`, `mif-rs`,
   `mif-retrieval`.
@@ -242,8 +269,6 @@ Each milestone is merged before the next starts.
 
 ## Open Questions
 
-- Which folder name holds decision records: `docs/adr` or `docs/decisions`?
-  Decided in M2 and recorded there.
 - Which Astro and Starlight version pair is the pinned one? The newest pair in
   use today is Astro 7.5 with Starlight 0.43.
 - `design-patterns-for-ai` is an Obsidian bundle with its own `STYLE-BRIEF.md`.

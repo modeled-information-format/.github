@@ -55,22 +55,24 @@ Every repository task ends with the same three steps, written once here:
 ## M2: the shared standard
 
 - [ ] 2. Build the standard in `.github`
-  - [ ] 2.1 Decide the decision record folder name and the pinned Astro and
-        Starlight version pair; record both in a new decision record
+  - [ ] 2.1 Move the `mif-brand` skill in unchanged, with its tokens, brand
+        reference and assets
   - [ ] 2.2 Merge the four versions of `mif-brand.css` into one canonical file
         with dark values and light overrides
-  - [ ] 2.3 Add the brand tokens, logo and favicon beside it
+  - [ ] 2.3 Decide the pinned Astro and Starlight version pair; write one
+        decision record for it, the copied stylesheet, the `docs/adr` location
+        and the folder names
   - [ ] 2.4 Add the canonical `.editorconfig` and markdownlint configuration
-  - [ ] 2.5 Write the style guide as a reference page covering PRD sections 1
-        to 6
-  - [ ] 2.6 Write the reusable `style-gate` workflow with its five checks, each
+  - [ ] 2.5 Write `STYLE-GUIDE.md` covering PRD sections 1 to 6, each rule
+        written down from what `MIF` and the existing sites do
+  - [ ] 2.6 Write the reusable `style-gate` workflow with its six checks, each
         reporting file, line and rule
   - [ ] 2.7 Test `style-gate` against one passing and one failing fixture per
         check
   - [ ] 2.8 Restyle the org landing page `index.html` from the tokens
   - [ ] 2.9 Bring `.github`'s own files, decision records and docs folders into
         line and call `style-gate` on its pull requests
-  - _Requirements: 1.1, 1.2, 3.5, 4.2, 5.1, 7.1, 7.2, 7.3, 8.1_
+  - _Requirements: 1.1, 1.2, 3.5, 4.2, 5.1, 7.1, 7.2, 7.3, 8.1, 8.2_
 
 ## M3: sites that already carry the brand
 
@@ -83,23 +85,31 @@ Each task in this milestone has the same sub-tasks:
   links;
 - apply the wording rules to site and README prose;
 - add the missing required files and the canonical lint configuration;
-- move decision records to the agreed folder and fix links;
-- arrange `docs/` in Diataxis folders;
+- open the README as `MIF`'s opens;
+- move decision records to `docs/adr/ADR-NNN-kebab-title.md` and fix links;
+- arrange `docs/` in the four Diataxis folders, with `tutorials` plural;
 - call `style-gate` on pull requests.
 
 - [ ] 3. `doc-site`
   - [ ] 3.1 The sub-tasks above
-  - [ ] 3.2 Publish the style guide from `.github` as a reference page
+  - [ ] 3.2 Publish `STYLE-GUIDE.md` from `.github` as a reference page
   - _Requirements: 1.3, 1.4, 1.5, 1.6, 2.1, 2.2, 2.3, 3.1, 3.2, 3.3, 4.1, 4.2,
     5.1, 5.2, 5.3, 6.1, 7.4, 8.1, 8.2_
 
 - [ ] 4. `MIF`
   - [ ] 4.1 The sub-tasks above; released schema snapshots are not edited
+  - [ ] 4.2 Move the root `adr/` folder to `docs/adr/`, keep every record's
+        number, and fix links to them in this and other repositories
+  - [ ] 4.3 Add `.editorconfig`
   - _Requirements: 1.3 to 1.6, 2.1 to 2.3, 3.1 to 3.3, 4.1, 4.2, 5.1 to 5.3,
     6.1, 7.4_
 
 - [ ] 5. `claude-code-plugins`
-  - _Requirements: as task 4_
+  - [ ] 5.1 The sub-tasks above
+  - [ ] 5.2 Change the `project-standards` skills and audit to agree with
+        `STYLE-GUIDE.md`: `docs/adr/ADR-NNN-kebab-title.md`, `tutorials`, and
+        the README opening; update its tests and evals
+  - _Requirements: as task 4, and 8.4_
 
 - [ ] 6. `mif-docs-plugin`
   - _Requirements: as task 4_
@@ -137,21 +147,21 @@ workflow whose actions are pinned to commit SHAs.
 
 - [ ] 11. `mif-release`
   - [ ] 11.1 Add the site; reconcile with the existing `deploy.yml`
-  - [ ] 11.2 Required files, lint configuration, decision record folder,
-        `style-gate`
+  - [ ] 11.2 Required files, lint configuration, `style-gate`; rename
+        `docs/decisions` to `docs/adr` and `tutorial` to `tutorials`
   - _Requirements: 1.3 to 1.6, 2.1 to 2.3, 3.1 to 3.4, 4.1, 4.2, 5.1 to 5.3,
     6.1, 7.4_
 
 - [ ] 12. `obsidian-plugin`
   - [ ] 12.1 Add the site; set the repository homepage to the new site
-  - [ ] 12.2 Required files, lint configuration, decision record folder,
-        `style-gate`
+  - [ ] 12.2 Required files, lint configuration, `style-gate`; rename the
+        decision records to `ADR-NNN` and `tutorial` to `tutorials`
   - _Requirements: as task 11_
 
 - [ ] 13. `mnemonic`
   - [ ] 13.1 Arrange `docs/` in Diataxis folders, then add the site
-  - [ ] 13.2 Move `docs/adrs` to the agreed folder and convert the records to
-        Structured MADR
+  - [ ] 13.2 Move `docs/adrs` to `docs/adr`, rename the records to `ADR-NNN`
+        and convert them to Structured MADR
   - [ ] 13.3 Required files, lint configuration, `style-gate`
   - _Requirements: as task 11_
 
@@ -171,7 +181,7 @@ workflow whose actions are pinned to commit SHAs.
 
 - [ ] 16. `design-patterns-for-ai`
   - [ ] 16.1 README, wording, required files, lint configuration, decision
-        record folder, `style-gate`
+        records at `docs/adr`, `style-gate`
   - [ ] 16.2 Apply the answer to the `STYLE-BRIEF.md` open question
   - _Requirements: 1.6, 2.1 to 2.3, 4.1, 4.2, 5.1 to 5.3, 6.1, 7.4_
 
