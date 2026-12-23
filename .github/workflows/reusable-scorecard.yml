@@ -71,6 +71,16 @@ jobs:
         with:
           persist-credentials: false
 
+      # The repository's name from github.repository, which every event
+      # carries. github.event.repository is not in every payload, and an empty
+      # `repositories` with `owner` set mints a token for every repository the
+      # App is installed on.
+      - name: Repository name
+        id: repo
+        env:
+          REPO: ${{ github.repository }}
+        run: echo "name=${REPO#*/}" >> "$GITHUB_OUTPUT"
+
       # Mint an org CI App installation token so Scorecard can read branch
       # protection (administration:read) — the default GITHUB_TOKEN cannot, which
       # caps the Branch-Protection check. Gated on both the App-id var and the
@@ -87,7 +97,7 @@ jobs:
           client-id: ${{ vars.CI_CLIENT_APP_ID }}
           private-key: ${{ secrets.app-private-key }}
           owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
+          repositories: ${{ steps.repo.outputs.name }}
 
       - name: Run OpenSSF Scorecard
         uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
