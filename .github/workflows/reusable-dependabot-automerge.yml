@@ -27,9 +27,10 @@ name: Reusable / Dependabot auto-merge
 # commit. It lists the open Dependabot PRs and judges each from scratch.
 #
 # A job that never got a runner is cancelled by GitHub without a verdict, and
-# GitHub does not retry it. On an allowed PR the job reruns such a workflow
-# run, at most twice, unless a job in it failed first. A job that started and
-# was then cancelled (a timeout, fail-fast, a person) is not rerun.
+# GitHub does not retry it. On an allowed PR the job reruns such a job, at most
+# twice per workflow run, unless a job in that run failed first. A job that a
+# person or a concurrency group cancelled, or that started and was then
+# cancelled (a timeout, fail-fast), is not rerun.
 #
 # The job runs only on the default branch, so it always runs the workflow as it
 # is there (a manual run from another branch is skipped). It reads the ordinary
@@ -71,10 +72,10 @@ on:
         default: true
       rerun-cancelled:
         description: >-
-          Rerun a job that never got a runner (GitHub cancels it) on a
-          Dependabot PR that is allowed, or already approved and armed, and
-          whose required checks failed. A run in which a job failed first is
-          left alone. Needs the App's actions:write.
+          Rerun a job that never got a runner (GitHub cancels it and says so
+          in an annotation) on a Dependabot PR that is allowed, or already
+          approved and armed, and whose required checks failed. A run in which
+          a job failed first is left alone. Needs the App's actions:write.
         required: false
         type: boolean
         default: true
@@ -814,9 +815,9 @@ jobs:
           echo "No PR was updated in this run."
 
       # Runs even when a step above failed: a job without a runner is independent
-      # of the approvals. The token can manage workflow runs and read pull
-      # requests, nothing else; it is minted only when a PR's required checks
-      # failed.
+      # of the approvals. The token can manage workflow runs and nothing else; it
+      # is minted only when a PR's required checks failed. The step reads the PR
+      # and the check annotations with the run's own read-only token.
       - name: Mint org App token (rerun cancelled checks)
         id: app_rerun
         if: ${{ !cancelled() && inputs.rerun-cancelled && steps.plan.outcome == 'success' && steps.plan.outputs.reruns != '0' }}
@@ -829,9 +830,6 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ steps.plan.outputs.repo-name }}
           permission-actions: write
-          # To read the PR's head commit, which a private repository does not
-          # show to a token without it.
-          permission-pull-requests: read
 
       - name: Say why nothing is rerun
         if: ${{ !cancelled() && steps.app_rerun.outcome == 'failure' }}
@@ -842,6 +840,7 @@ jobs:
         if: ${{ !cancelled() && steps.app_rerun.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.app_rerun.outputs.token }}
+          READ_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           MAX_ATTEMPTS: '3'
         run: |
@@ -857,56 +856,70 @@ jobs:
             done
             cat "$out"; rm -f "$out"
           }
+          # Reads of the pull request and of check annotations use the run's own
+          # read-only token; the App token is for workflow runs only.
+          ghr() { GH_TOKEN="$READ_TOKEN" gh "$@"; }
 
-          # What is rerun: a job that NEVER GOT A RUNNER. GitHub reports it as
-          # cancelled, with no runner and no steps ("The job was not acquired by
-          # Runner"). A job that started and was then cancelled (a timeout, fail-fast, a
-          # person, a concurrency group) is not that, and is left alone.
+          # What is rerun: a job that NEVER GOT A RUNNER. GitHub cancels it with no
+          # runner, no steps and the annotation "The job was not acquired by Runner".
+          # All three are required. A job a person or a concurrency group cancelled
+          # while it was queued has no such annotation; a job that started and was then
+          # cancelled (a timeout, fail-fast) has a runner. Neither is rerun.
           #
-          # Per PR, only the newest run of each workflow on the PR's current head commit
-          # is looked at. A run is left alone when a job in it failed or timed out
-          # BEFORE the first such cancellation: that failure is real and needs a
-          # person. A job that failed after it is one that depends on the cancelled job
-          # (an "all checks pass" job) and is rerun with it. One request per run reruns
-          # all of its unsuccessful jobs together; a run is left alone once it has had
-          # MAX_ATTEMPTS attempts.
+          # Per PR, the runs looked at are those of the PR's own branch in this
+          # repository on its current head commit, and of each workflow and event only
+          # the newest; a run that is still going is left alone, with every older run
+          # of that workflow.
+          #
+          # A run is left alone when a job in it failed or timed out BEFORE the first
+          # such loss: that failure is real. Otherwise, with one lost job, that job
+          # alone is rerun (GitHub reruns the jobs that depend on it, such as an "all
+          # checks pass" job), so no job that failed by itself is rerun. With several
+          # lost jobs GitHub accepts one request per run, so the run's unsuccessful jobs
+          # are rerun together. A run is left alone once it has had MAX_ATTEMPTS
+          # attempts.
           cat >runs.jq <<'JQ'
-          [ .[].workflow_runs[] ]
-          | group_by(.workflow_id)
+          [ .[].workflow_runs[]
+            | select(.head_branch == $ref and ((.head_repository.full_name // "") == $repo)) ]
+          | group_by([.workflow_id, .event])
           | map(max_by(.created_at))
           | .[]
-          | select(.conclusion == "cancelled" or .conclusion == "failure")
+          | select(.status == "completed" and (.conclusion == "cancelled" or .conclusion == "failure"))
           | "\(.id) \(.run_attempt) \(.name)"
           JQ
-          cat >jobs.jq <<'JQ'
-          [ .[].jobs[] ] as $jobs
+          cat >candidates.jq <<'JQ'
+          .[].jobs[]?
+          | select(.conclusion == "cancelled"
+                   and ((.runner_id // 0) == 0)
+                   and ((.steps // []) | length) == 0)
+          | "\(.id)\t\(.name)"
+          JQ
+          cat >verdict.jq <<'JQ'
+          [ .[].jobs[]? ] as $jobs
+          | [ $jobs[] | select(.id as $i | $lost | index($i)) ] as $l
+          | ($l | map(.completed_at) | min) as $first
           | [ $jobs[]
-              | select(.conclusion == "cancelled"
-                       and ((.runner_id // 0) == 0)
-                       and ((.steps // []) | length) == 0) ] as $lost
-          | if ($lost | length) == 0 then "none"
-            else
-              ($lost | map(.completed_at) | min) as $first
-              | [ $jobs[]
-                  | select((.conclusion == "failure" or .conclusion == "timed_out")
-                           and (.started_at // "") < $first)
-                  | .name ] as $real
-              | if ($real | length) > 0 then "failed\t" + ($real | unique | join(", "))
-                else "rerun\t" + ($lost | map(.name) | unique | join(", ")) end
-            end
+              | select((.conclusion == "failure" or .conclusion == "timed_out")
+                       and (.started_at // "") < $first)
+              | .name ] as $real
+          | if ($l | length) == 0 then "none\t-\t-"
+            elif ($real | length) > 0 then "failed\t-\t" + ($real | unique | join(", "))
+            elif ($l | length) == 1 then "job\t\($l[0].id)\t\($l[0].name)"
+            else "run\t-\t" + ($l | map(.name) | unique | join(", ")) end
           JQ
 
           sort -u rerun.txt | while read -r number sha; do
             [[ -n "$number" ]] || continue
-            if ! now="$(retry gh api "repos/$REPO/pulls/$number" --jq .head.sha)"; then
-              echo "::warning::#$number: could not read its head commit; cancelled jobs are not rerun in this run."
+            if ! pr="$(retry ghr api "repos/$REPO/pulls/$number" --jq '"\(.head.sha) \(.head.ref)"')"; then
+              echo "::warning::#$number: could not read its head commit; nothing is rerun for it in this run."
               continue
             fi
+            read -r now ref <<<"$pr" || true
             if [[ "$now" != "$sha" ]]; then
               echo "#$number: the branch moved past $sha; left for the next run."
               continue
             fi
-            if ! runs="$(retry gh api --paginate --slurp "repos/$REPO/actions/runs?head_sha=$sha&status=completed&per_page=100")"; then
+            if ! runs="$(retry gh api --paginate --slurp "repos/$REPO/actions/runs?head_sha=$sha&per_page=100")"; then
               echo "::warning::#$number: could not list the workflow runs of $sha."
               continue
             fi
@@ -917,26 +930,37 @@ jobs:
                 echo "::warning::#$number: could not list the jobs of run $run_id."
                 continue
               fi
-              IFS=$'\t' read -r verdict names < <(jq -r -f jobs.jq <<<"$jobs")
-              case "$verdict" in
-                none) continue ;;
-                failed)
-                  found=1
-                  echo "#$number: '$name' (run $run_id) lost a job to a missing runner, but a job in it failed first ($names); it needs a person."
-                  ;;
-                rerun)
-                  found=1
-                  if [[ "$attempt" -ge "$MAX_ATTEMPTS" ]]; then
-                    echo "::warning::#$number: '$name' (run $run_id) still has jobs without a runner after $attempt attempts ($names); it needs a person."
-                  elif gh api --method POST "repos/$REPO/actions/runs/$run_id/rerun-failed-jobs" --silent; then
-                    echo "#$number: reran '$name' (run $run_id, attempt $attempt): no runner for $names."
-                  else
-                    echo "::warning::#$number: could not rerun '$name' (run $run_id); the next run tries again."
-                  fi
-                  ;;
-                *) echo "::warning::#$number: could not judge the jobs of run $run_id." ;;
-              esac
-            done < <(jq -r -f runs.jq <<<"$runs")
+              # Jobs shaped like a lost one, then the annotation that says it was.
+              lost=()
+              while IFS=$'\t' read -r job_id _; do
+                [[ -n "$job_id" ]] || continue
+                notes="$(retry ghr api --paginate "repos/$REPO/check-runs/$job_id/annotations" --jq '.[].message')" || notes=""
+                if grep -q "was not acquired by Runner" <<<"$notes"; then lost+=("$job_id"); fi
+              done < <(jq -r -f candidates.jq <<<"$jobs" || true)
+              [[ "${#lost[@]}" -gt 0 ]] || continue
+              ids="$(printf '%s\n' "${lost[@]}" | jq -s -c .)"
+              verdict="$(jq -r --argjson lost "$ids" -f verdict.jq <<<"$jobs")" || verdict=""
+              IFS=$'\t' read -r kind job_id names <<<"$verdict" || true
+              found=1
+              if [[ "$kind" == "failed" ]]; then
+                echo "#$number: '$name' (run $run_id) lost a job to a missing runner, but a job in it failed first ($names); it needs a person."
+                continue
+              fi
+              if [[ "$kind" != "job" && "$kind" != "run" ]]; then
+                echo "::warning::#$number: could not judge the jobs of '$name' (run $run_id); nothing is rerun."
+                continue
+              fi
+              if [[ "$attempt" -ge "$MAX_ATTEMPTS" ]]; then
+                echo "::warning::#$number: '$name' (run $run_id) still has jobs without a runner after $attempt attempts ($names); it needs a person."
+                continue
+              fi
+              if [[ "$kind" == "job" ]]; then path="actions/jobs/$job_id/rerun"; else path="actions/runs/$run_id/rerun-failed-jobs"; fi
+              if gh api --method POST "repos/$REPO/$path" --silent; then
+                echo "#$number: reran in '$name' (run $run_id, attempt $attempt): no runner for $names."
+              else
+                echo "::warning::#$number: could not rerun '$name' (run $run_id); the next run tries again."
+              fi
+            done < <(jq -r --arg ref "$ref" --arg repo "$REPO" -f runs.jq <<<"$runs" || true)
             if [[ "$found" == "0" ]]; then
               echo "#$number: no job on $sha was left without a runner; its failed checks need a person."
             fi

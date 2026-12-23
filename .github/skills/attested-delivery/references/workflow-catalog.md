@@ -92,10 +92,10 @@ because Dependabot cannot approve its own PR.
   `pull_request_target` on public repositories (`startup_failure`), and a
   `pull_request` run that Dependabot triggers cannot read Actions secrets. The
   job never checks out code.
-- **Jobs without a runner:** a workflow run on such a PR that lost a job to a
-  missing runner is rerun, at most twice, with a token that carries only
-  `actions: write` and `pull-requests: read`. A run in which a job failed
-  first is left alone.
+- **Jobs without a runner:** a job on such a PR that GitHub cancelled for
+  lack of a runner (it says so in an annotation) is rerun, at most twice per
+  workflow run, with a token that carries only `actions: write`. A run in
+  which a job failed first is left alone; so is a job a person cancelled.
 - **Allow-list:** `actions/create-github-app-token`.
 
 ### `${CLAUDE_PLUGIN_ROOT}/workflows/reusable-attest-scan.yml` — the attestation seam

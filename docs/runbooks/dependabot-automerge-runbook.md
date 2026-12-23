@@ -197,17 +197,23 @@ add a `checkout` to this workflow.
 - *The App can rerun workflow jobs* (`actions: write`, owner decision
   2026-12-23). A job that GitHub cancels (no macOS runner was free, a runner
   was preempted) reaches no verdict and GitHub never retries it, so an approved
-  PR waited until someone clicked rerun. The job looks at the newest run of
-  each workflow on the PR's head commit and reruns it when a job in it never
-  got a runner: cancelled, with no runner and no steps. A job that started and
-  was then cancelled (a timeout, fail-fast, a person, a concurrency group) does
-  not count. A run in which a job failed or timed out before the first such
-  loss is left alone: that failure is real. One request reruns the run's
-  unsuccessful jobs together, so a job that failed only because it depends on
-  the lost one (an "all checks pass" job) reruns with it. A run is left alone
-  after three attempts. The token carries `actions: write` and
-  `pull-requests: read` and nothing else, and is minted only when a PR's
-  required checks failed. `actions: write` also allows cancelling runs and
+  PR waited until someone clicked rerun. The job looks at the runs of the PR's
+  own branch on its head commit, the newest of each workflow and event, and
+  leaves a workflow alone while a run of it is still going. A job counts as
+  lost only when it is cancelled, has no runner and no steps, and carries
+  GitHub's annotation "The job was not acquired by Runner". A job that a person
+  or a concurrency group cancelled has no such annotation, and one that started
+  and was then cancelled (a timeout, fail-fast) has a runner; neither is rerun.
+  A run in which a job failed or timed out before the first loss is left alone:
+  that failure is real. With one lost job, that job alone is rerun, and GitHub
+  reruns the jobs that depend on it (an "all checks pass" job), so a job that
+  failed by itself is never rerun. With several lost jobs in one run GitHub
+  takes one request per run, so the run's unsuccessful jobs are rerun
+  together. A run is left alone after three attempts. If GitHub changes the
+  annotation's wording, nothing is rerun and the PR waits for a person, as
+  before. The token carries `actions: write` and nothing else, and is minted
+  only when a PR's required checks failed; the PR and the annotations are read
+  with the run's own read-only token. `actions: write` also allows cancelling runs and
   approving a fork's runs; this workflow calls neither.
   Set `rerun-cancelled: false` in a caller to switch it off. Until the App has
   the permission, the run prints a warning and does everything else.
