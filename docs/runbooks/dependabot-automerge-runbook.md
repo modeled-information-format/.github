@@ -152,7 +152,9 @@ job approves once per head commit and then waits for the people.
   is updated in that run. That PR is about to merge and would put the others
   behind again, so an update now would spend a CI run for nothing.
 - A PR that is behind `main` and whose required checks have failed is not
-  updated; the run prints a warning naming the failed check. It needs a person.
+  updated; the run prints a warning naming the failed check. If a job never
+  got a runner, the job reruns it (see *The App can rerun workflow jobs*); a
+  failed check needs a person.
 - An approved, armed PR whose required checks failed gets the same warning.
 
 **Security.** The job never checks out or executes repository or PR code. Do not
@@ -192,6 +194,29 @@ add a `checkout` to this workflow.
   the App's update runs as the App, with every Actions secret those jobs
   reference. Keep secrets out of PR-triggered jobs that install or run
   dependency code.
+- *The App can rerun workflow jobs* (`actions: write`, owner decision
+  2026-12-23). A job that GitHub cancels (no macOS runner was free, a runner
+  was preempted) reaches no verdict and GitHub never retries it, so an approved
+  PR waited until someone clicked rerun. The job looks at the runs of the PR's
+  own branch on its head commit, the newest of each workflow and event, and
+  leaves a workflow alone while a run of it is still going. A job counts as
+  lost only when it is cancelled, has no runner and no steps, and carries
+  GitHub's annotation "The job was not acquired by Runner". A job that a person
+  or a concurrency group cancelled has no such annotation, and one that started
+  and was then cancelled (a timeout, fail-fast) has a runner; neither is rerun.
+  A run in which a job failed or timed out before the first loss is left alone:
+  that failure is real. With one lost job, that job alone is rerun, and GitHub
+  reruns the jobs that depend on it (an "all checks pass" job), so a job that
+  failed by itself is never rerun. With several lost jobs in one run GitHub
+  takes one request per run, so the run's unsuccessful jobs are rerun
+  together. A run is left alone after three attempts. If GitHub changes the
+  annotation's wording, nothing is rerun and the PR waits for a person, as
+  before. The token carries `actions: write` and nothing else, and is minted
+  only when a PR's required checks failed; the PR and the annotations are read
+  with the run's own read-only token. `actions: write` also allows cancelling runs and
+  approving a fork's runs; this workflow calls neither.
+  Set `rerun-cancelled: false` in a caller to switch it off. Until the App has
+  the permission, the run prints a warning and does everything else.
 - *The App can write workflow files* (`workflows: write`, owner decision
   2026-12-22). GitHub refuses a branch update by an App across a change under
   `.github/workflows` without it, and every `github-actions` Dependabot merge
@@ -303,7 +328,7 @@ on the run list means a blocked trigger.
 ## Prerequisites
 
 The org automerge App must have `pull_requests: write`,
-`contents: write` and `workflows: write`, and be installed org-wide (it is — verify with
+`contents: write`, `workflows: write` and `actions: write`, and be installed org-wide (it is — verify with
 `GET /orgs/modeled-information-format/installation` via an App JWT if in doubt;
 its `repository_selection` is `all` for an org-wide install). Its approval is what
 satisfies branch
