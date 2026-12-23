@@ -126,6 +126,8 @@ Each task in this milestone has the same sub-tasks:
 
 - [ ] 6. `mif-docs-plugin`
   - [ ] 6.1 The sub-tasks above
+  - [ ] 6.2 Stop describing mif-docs as only a Claude Code plugin in its
+        README and site; it is a documentation skill suite
   - _Requirements: as task 4_
 
 - [ ] 7. `ontologies`
