@@ -1,0 +1,253 @@
+---
+id: bcc5a92d-eaa7-41be-8921-25948c8a6ffa
+type: semantic
+created: '2026-12-23T22:27:23Z'
+modified: '2026-12-23T22:27:23Z'
+namespace: prd/org-style
+title: 'PRD: Org-wide MIF style alignment'
+tags:
+  - prd
+  - brand
+  - style
+  - documentation
+temporal:
+  '@type': TemporalMetadata
+  validFrom: '2026-12-23T00:00:00Z'
+  ttl: P3M
+  recordedAt: '2026-12-23T22:27:23Z'
+provenance:
+  '@type': Provenance
+  sourceType: user_explicit
+  trustLevel: high_confidence
+relationships:
+  - type: realized-by
+    target: /docs/plans/style-alignment/tasks.md
+ontology:
+  '@type': OntologyReference
+  id: mif-docs
+  version: 1.0.0
+  uri: https://mif-spec.dev/ontologies/mif-docs
+entity:
+  name: Org-wide MIF style alignment
+  entity_type: product-requirements
+---
+
+# PRD: Org-wide MIF style alignment
+
+## Problem Statement
+
+Every repository in the `modeled-information-format` org is required to follow
+the same style as the `MIF` repository, on its website as well as in its files.
+An audit of all 20 org repositories on 2026-12-23 found that they do not:
+
+- **The brand stylesheet has drifted.** `mif-brand.css` exists in four different
+  versions across ten sites. Only the `mif-retrieval` version carries the
+  light-theme accents the brand tokens define.
+- **One live site has no brand styling.** `structured-madr` (smadr.dev) uses
+  Starlight's default colors.
+- **Three public repositories have docs and no site.** `mif-release`,
+  `obsidian-plugin` and `mnemonic` keep documentation in `docs/` that no site
+  publishes. The org landing page in `.github` is a hand-written `index.html`.
+- **Decision records sit in three folders.** `docs/adr`, `docs/adrs` and
+  `docs/decisions`, with different file naming in each.
+- **Docs folders differ.** Five repositories have all four Diataxis folders
+  (tutorials, how-to, reference, explanation), seven have some, six have none.
+- **Sites run different framework versions.** Astro 6.4 to 7.5 and Starlight
+  0.40 to 0.43.
+- **The rules are not written down in the org.** The brand rules exist only as
+  a skill in one maintainer's workspace. No repository holds them, so no
+  contributor or check can read them.
+
+A reader moving between two MIF sites sees two different products. A contributor
+has no page that says what the style is, and no check tells them when they break
+it.
+
+## Goals & Success Metrics
+
+- All 20 org repositories pass one shared style check on their default branch.
+- One version of `mif-brand.css` exists; every site's copy is byte-identical to
+  the canonical file.
+- Every public repository with documentation publishes it on a branded site: 13
+  sites after this work, up from 10.
+- One written style guide is published on the org docs site and is the only
+  place the rules are stated.
+- Decision records live in one folder name, in Structured MADR format, in every
+  repository that has them.
+
+## Users / Personas
+
+- **Reader of the docs sites**: an engineer or architect evaluating MIF, who
+  moves between the spec site, the org docs and project sites and expects one
+  product.
+- **Contributor**: opens a pull request against any org repository and needs to
+  know the style rules and be told by a check, not a reviewer, when one is
+  broken.
+- **Maintainer**: the sole owner of the org, who changes the brand in one place
+  and expects every site to follow.
+- **Coding agent**: works in one repository at a time from a task list and needs
+  rules it can verify mechanically.
+
+## Requirements
+
+### 1. Visual brand
+
+1.1 The `.github` repository SHALL hold one canonical `mif-brand.css`, the brand
+tokens, the logo and the favicon.
+
+1.2 The canonical `mif-brand.css` SHALL define dark-theme values on `:root` and
+light-theme overrides on `:root[data-theme='light']`, taken from the brand
+tokens.
+
+1.3 WHEN a repository builds a site, the site SHALL load a copy of
+`mif-brand.css` that is byte-identical to the canonical file.
+
+1.4 Site source files other than `mif-brand.css` SHALL NOT contain a hard-coded
+hex color; they SHALL reference a CSS custom property.
+
+1.5 Every site SHALL use the chevron-M logo and favicon, except `structured-madr`,
+which SHALL keep its own name, domain and logo and apply requirement 1.3.
+
+1.6 Every repository README SHALL open with the project name and the brand mark
+or, for `structured-madr`, its own mark.
+
+### 2. Voice and wording
+
+2.1 Site and README prose SHALL spell out "Modeled Information Format" on first
+use in a document and write `MIF` after that.
+
+2.2 Site and README prose SHALL NOT contain the banned words listed in the style
+guide.
+
+2.3 Prose about MIF SHALL say "bundle" and SHALL NOT say "vault", except where
+it names an Obsidian folder as such.
+
+### 3. Site structure
+
+3.1 Every site SHALL be built with Astro and Starlight at one pinned version
+pair, the same in every repository.
+
+3.2 Every site's sidebar SHALL contain the "MIF ecosystem" group linking the org
+root, the specification and the sibling sites.
+
+3.3 IF a site's home page uses the splash template, THEN the page SHALL carry
+the ecosystem links as hero actions, since that template shows no sidebar.
+
+3.4 The public repositories `mif-release`, `obsidian-plugin` and `mnemonic`
+SHALL each publish a Starlight site built from their existing `docs/` folder.
+
+3.5 The org landing page in `.github` SHALL take its colors, type and spacing
+from the brand tokens.
+
+### 4. Repository files and lint
+
+4.1 Every repository SHALL contain `README.md`, `CONTRIBUTING.md`, `SECURITY.md`,
+`LICENSE`, `.editorconfig` and a markdownlint configuration.
+
+4.2 The `.editorconfig` and markdownlint configuration SHALL be the same in
+every repository, copied from `.github`.
+
+4.3 The private repository `mif-repo-template` SHALL meet requirements 1.6, 2.x,
+4.x, 5.x and 6.x and SHALL NOT gain a site.
+
+### 5. Decision records
+
+5.1 Every repository that has decision records SHALL keep them in one folder
+name, the same in every repository.
+
+5.2 Decision records SHALL be in Structured MADR format and pass the
+`structured-madr` validator.
+
+5.3 WHEN a decision record moves, every link to it in the same repository SHALL
+be updated in the same pull request.
+
+### 6. Docs folder layout
+
+6.1 Every repository with documentation SHALL arrange it in the four Diataxis
+folders: `tutorials`, `how-to`, `reference`, `explanation`.
+
+6.2 A repository SHALL NOT contain an empty Diataxis folder; a folder is created
+when the first document of that kind exists.
+
+### 7. Style check in CI
+
+7.1 The `.github` repository SHALL provide a reusable `style-gate` workflow.
+
+7.2 WHEN a pull request is opened, the `style-gate` workflow SHALL fail IF a
+copy of `mif-brand.css` differs from the canonical file, a hard-coded hex color
+appears outside it, a banned word appears, a decision record sits outside the
+agreed folder, or a file required by 4.1 is missing.
+
+7.3 WHEN the `style-gate` workflow fails, it SHALL name the file, the line and
+the rule broken.
+
+7.4 Every repository SHALL call the `style-gate` workflow on pull requests, with
+every action pinned to a commit SHA.
+
+### 8. Written style guide
+
+8.1 The `.github` repository SHALL hold one style guide stating every rule in
+sections 1 to 6, and the org docs site SHALL publish it.
+
+8.2 No other document SHALL restate a style rule; it SHALL link to the style
+guide.
+
+### 9. Delivery
+
+9.1 Every change SHALL be made in a git worktree on a branch cut from a freshly
+fetched default branch and SHALL reach the default branch through a pull request.
+
+9.2 IF a repository is archived, THEN it SHALL be unarchived, changed by pull
+request, redeployed if it has a site, and archived again.
+
+9.3 A pull request SHALL pass the repository's own existing checks before it is
+merged.
+
+## Scope & Non-Goals
+
+- **In scope:** all 20 repositories in the org. Active: `.github`, `MIF`,
+  `doc-site`, `modeled-information-format.github.io`, `claude-code-plugins`,
+  `mif-docs-plugin`, `ontologies`, `mif-rs`, `mif-retrieval`, `mif-release`,
+  `structured-madr`, `obsidian-plugin`, `mnemonic`, `mif-repo-template`,
+  `design-patterns-for-ai`, `gdlc-sandbox`. Archived: `gdlc`,
+  `research-harness-template`, `research-harness-console`, `design-system`.
+- **Non-goals:**
+  - `mnemonic-vscode`, which exists only on the maintainer's machine and is not
+    an org repository.
+  - Changing the brand itself: colors, type, logo and voice rules stay as they
+    are.
+  - Replacing the Structured MADR name, domain or logo.
+  - Rewriting documentation content beyond what the wording rules require.
+  - A site for any private repository.
+  - Code style inside source files (Rust, Python, TypeScript formatting).
+  - Publishing the brand as an npm package.
+
+## Milestones
+
+- **M1: the plan.** This document and its task list merged in `.github`.
+- **M2: the shared standard.** Canonical stylesheet, style guide, `style-gate`
+  workflow and the decision record for both, merged in `.github`.
+- **M3: sites that already carry the brand.** `MIF`, `doc-site`,
+  `claude-code-plugins`, `mif-docs-plugin`, `ontologies`, `mif-rs`,
+  `mif-retrieval`.
+- **M4: `structured-madr`.**
+- **M5: new sites.** `mif-release`, `obsidian-plugin`, `mnemonic`.
+- **M6: repositories without a site.** `modeled-information-format.github.io`,
+  `mif-repo-template`, `design-patterns-for-ai`, `gdlc-sandbox`.
+- **M7: archived repositories.** `gdlc`, `research-harness-template`,
+  `research-harness-console`, `design-system`.
+- **M8: the check is required.** `style-gate` added to branch protection in
+  every repository.
+
+Each milestone is merged before the next starts.
+
+## Open Questions
+
+- Which folder name holds decision records: `docs/adr` or `docs/decisions`?
+  Decided in M2 and recorded there.
+- Which Astro and Starlight version pair is the pinned one? The newest pair in
+  use today is Astro 7.5 with Starlight 0.43.
+- `design-patterns-for-ai` is an Obsidian bundle with its own `STYLE-BRIEF.md`.
+  Does the org style guide replace that file or sit beside it?
+- `research-harness-console` and `design-system` have no Diataxis docs and no
+  site. Is requirement 6.1 met there by a `docs/` folder with whatever documents
+  exist, or do they need new documents?

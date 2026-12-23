@@ -34,6 +34,11 @@ the **DRY principle**, every fact has exactly one home and this hub only *links*
 - [`onboarding/RUNBOOK.md`](./onboarding/RUNBOOK.md) — how the org was constituted and is operated.
 - [`../catalog-update/README.md`](../catalog-update/README.md) — the attested plugin catalog-updater.
 
+### Plans (`docs/plans/`)
+
+- [`style-alignment/prd.md`](./plans/style-alignment/prd.md) — requirements for bringing every org repo and site to one style.
+- [`style-alignment/tasks.md`](./plans/style-alignment/tasks.md) — the ordered task list for that work, one task per repo.
+
 ### Runbooks (`docs/runbooks/`)
 
 - [`release-runbook.md`](./runbooks/release-runbook.md) — audit-gated attested release process.
