@@ -25,7 +25,7 @@
       ]
     },
     "catalog": {
-      "purpose": "Marketplace catalog updates and vendored-skill pin bumps — re-pins external plugin entries (including a marketplace's own self-referential entries for vendored plugins) to their latest attested release and opens auto-merge PRs against the catalog; in mif-rs, re-vendors the mif-docs skills at the latest attested mif-docs-plugin release and opens a PR.",
+      "purpose": "Marketplace catalog updates and vendored-skill pin bumps — re-pins external plugin entries (including a marketplace's own self-referential entries for vendored plugins) to their latest attested release and opens auto-merge PRs against the catalog; in mif-rs, re-vendors the mif-docs skills at the latest attested mif-docs-plugin release and opens a PR; in brand-sync, copies the canonical mif-brand.css to each site repository and opens a PR.",
       "id_variable": "CATALOG_CLIENT_APP_ID",
       "key_secret": "CATALOG_CLIENT_APP_PRIVATE_KEY",
       "permissions": {
@@ -37,7 +37,8 @@
       "consumers": [
         ".github/.github/workflows/plugin-catalog-update-hub.yml",
         "gdlc/.github/workflows/release.yml",
-        "mif-rs/.github/workflows/vendor-skills.yml"
+        "mif-rs/.github/workflows/vendor-skills.yml",
+        ".github/.github/workflows/brand-sync.yml"
       ]
     },
     "pages": {

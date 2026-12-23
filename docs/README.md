@@ -33,6 +33,8 @@ the **DRY principle**, every fact has exactly one home and this hub only *links*
 
 - [`onboarding/RUNBOOK.md`](./onboarding/RUNBOOK.md) — how the org was constituted and is operated.
 - [`../catalog-update/README.md`](../catalog-update/README.md) — the attested plugin catalog-updater.
+- [`../STYLE-GUIDE.md`](../STYLE-GUIDE.md) — the style standard every org repo and site follows; the only place the rules are stated.
+- [`adr/ADR-014-org-style-standard.md`](./adr/ADR-014-org-style-standard.md) — the decision record for that standard's choices and their costs.
 
 ### Plans (`docs/plans/`)
 

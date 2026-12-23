@@ -26,6 +26,7 @@ audience:
 related:
   - ADR-002-reusable-quality-gate-architecture.md
   - ADR-008-github-app-ci-identity.md
+  - ADR-014-org-style-standard.md
 ---
 
 # ADR-009: Branch-Protection Standardization

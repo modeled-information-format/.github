@@ -34,6 +34,7 @@ related:
   - ADR-007-scorecard-posture.md
   - ADR-010-plugin-catalog-hub.md
   - ADR-013-marketplace-release-automation.md
+  - ADR-014-org-style-standard.md
 ---
 
 # ADR-011: Least-Privilege App Fleet and Org-Wide Standard Gate Suite

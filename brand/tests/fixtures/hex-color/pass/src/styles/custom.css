@@ -1,0 +1,11 @@
+/* Colors come from custom properties; the selectors below only look like hex. */
+a { color: var(--mif-machine); }
+#abc { margin: 0; }
+#fade:hover { opacity: 1; }
+nav #bed a,
+#add {
+  padding: 0;
+}
+#cafe,
+#dead { display: none; }
+a[href="#deed"] { text-decoration: none; }

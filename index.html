@@ -4,118 +4,235 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>MIF — Modeled Information Format</title>
-    <meta name="description" content="MIF (Modeled Information Format) is a vendor-neutral data model for portable AI memory: one artifact a person reads and a parser reads, with no translation and no drift." />
+    <meta name="description" content="MIF (Modeled Information Format) is a vendor-neutral content model for typed, modeled information: one artifact a person reads and a parser reads, with no translation and no drift." />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <meta property="og:title" content="MIF — Modeled Information Format" />
     <meta property="og:description" content="Written once. Read by both." />
     <meta property="og:type" content="website" />
     <style>
-      /* MIF brand tokens. Dark is the default; the brand lives there. */
+      /* MIF brand tokens, declared once. Names and values come from
+         .github/skills/mif-brand/references/tokens.json. Dark is the default;
+         the brand lives there. Every rule below these blocks reads var(--...). */
       :root {
         color-scheme: dark;
-        --void: #0a0d13;
-        --base: #0e121b;
-        --elevated: #151b27;
-        --overlay: #1c2433;
-        --border: #2e3a4d;
-        --text: #e8eef6;
-        --text-2: #aebccf;
-        --muted: #7c8aa0;
-        --machine: #34d3e8;
-        --human: #f5b642;
-        --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-        --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace;
+        --color-background-void: #0a0d13;
+        --color-background-base: #0e121b;
+        --color-background-elevated: #151b27;
+        --color-background-overlay: #1c2433;
+        --color-border-subtle: #222c3c;
+        --color-border-default: #2e3a4d;
+        --color-border-strong: #3c4b63;
+        --color-text-primary: #e8eef6;
+        --color-text-secondary: #aebccf;
+        --color-text-muted: #7c8aa0;
+        --color-machine-base: #34d3e8;
+        --color-machine-strong: #1bb6cc;
+        --color-machine-soft: #0a2630;
+        --color-human-base: #f5b642;
+        --color-human-strong: #e09e2b;
+        --color-human-soft: #2a2110;
+        --type-fontFamily-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        --type-fontFamily-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace;
+        --type-fontWeight-regular: 400;
+        --type-fontWeight-semibold: 600;
+        --type-fontWeight-bold: 700;
+        --type-lineHeight-tight: 1.15;
+        --type-lineHeight-snug: 1.3;
+        --type-lineHeight-normal: 1.6;
+        --type-letterSpacing-tight: -0.02em;
+        --type-letterSpacing-normal: 0;
+        --type-letterSpacing-wide: 0.08em;
+        --type-fontSize-xs: 0.75rem;
+        --type-fontSize-sm: 0.875rem;
+        --type-fontSize-base: 1rem;
+        --type-fontSize-lg: 1.25rem;
+        --type-fontSize-xl: 1.563rem;
+        --type-fontSize-3xl: 2.441rem;
+        --type-fontSize-5xl: 3.815rem;
+        --space-0: 0;
+        --space-1: 0.25rem;
+        --space-2: 0.5rem;
+        --space-3: 0.75rem;
+        --space-4: 1rem;
+        --space-5: 1.5rem;
+        --space-6: 2rem;
+        --space-7: 3rem;
+        --space-8: 4rem;
+        --space-9: 6rem;
+        --space-10: 8rem;
+        --radius-sm: 4px;
+        --radius-md: 8px;
+        --radius-lg: 16px;
+        --radius-full: 9999px;
+        --layout-maxWidth: 1120px;
+        --layout-proseMaxWidth: 68ch;
       }
+      /* Light overrides: the theme a page sets, then the visitor's own
+         preference when the page sets none. The two blocks hold the same values. */
+      :root[data-theme='light'] {
+        color-scheme: light;
+        --color-background-void: #eef2f8;
+        --color-background-base: #f8fafd;
+        --color-background-elevated: #ffffff;
+        --color-background-overlay: #edf1f7;
+        --color-border-subtle: #e2e8f1;
+        --color-border-default: #cfd8e5;
+        --color-border-strong: #a9b6cb;
+        --color-text-primary: #0e121b;
+        --color-text-secondary: #3a465b;
+        --color-text-muted: #5a6678;
+        --color-machine-base: #0b7488;
+        --color-machine-strong: #085c6c;
+        --color-machine-soft: #e1f5f9;
+        --color-human-base: #8a5e00;
+        --color-human-strong: #6e4b00;
+        --color-human-soft: #fbf1d8;
+      }
+      @media (prefers-color-scheme: light) {
+        :root:not([data-theme]) {
+          color-scheme: light;
+          --color-background-void: #eef2f8;
+          --color-background-base: #f8fafd;
+          --color-background-elevated: #ffffff;
+          --color-background-overlay: #edf1f7;
+          --color-border-subtle: #e2e8f1;
+          --color-border-default: #cfd8e5;
+          --color-border-strong: #a9b6cb;
+          --color-text-primary: #0e121b;
+          --color-text-secondary: #3a465b;
+          --color-text-muted: #5a6678;
+          --color-machine-base: #0b7488;
+          --color-machine-strong: #085c6c;
+          --color-machine-soft: #e1f5f9;
+          --color-human-base: #8a5e00;
+          --color-human-strong: #6e4b00;
+          --color-human-soft: #fbf1d8;
+        }
+      }
+
       * { box-sizing: border-box; }
       body {
-        margin: 0;
-        background: radial-gradient(1200px 600px at 50% -10%, #11202b 0%, var(--void) 60%);
-        color: var(--text);
-        font-family: var(--sans);
-        line-height: 1.6;
+        margin: var(--space-0);
+        background-color: var(--color-background-void);
+        background-image: radial-gradient(1200px 600px at 50% -10%, var(--color-machine-soft) 0%, var(--color-background-void) 60%);
+        background-repeat: no-repeat;
+        color: var(--color-text-primary);
+        font-family: var(--type-fontFamily-sans);
+        font-size: var(--type-fontSize-base);
+        line-height: var(--type-lineHeight-normal);
         -webkit-font-smoothing: antialiased;
       }
-      main {
-        max-width: 64rem;
-        margin: 0 auto;
-        padding: 4rem 1.5rem 6rem;
+      /* Machine-cyan carries links, focus and structure. */
+      a { color: var(--color-machine-base); }
+      a:hover { color: var(--color-machine-strong); }
+      :focus-visible {
+        outline: 2px solid var(--color-machine-base);
+        outline-offset: 2px;
       }
-      .mark { width: 88px; height: 88px; display: block; margin-bottom: 1.5rem; }
+      main {
+        max-width: var(--layout-maxWidth);
+        margin: var(--space-0) auto;
+        padding: var(--space-8) var(--space-5) var(--space-9);
+      }
+      .mark { width: 88px; height: 88px; display: block; margin-bottom: var(--space-5); }
+      .mark .field { fill: var(--color-background-void); stroke: var(--color-border-subtle); }
+      .mark .machine { stroke: var(--color-machine-base); }
+      .mark .human { stroke: var(--color-human-base); }
+      .mark .node { fill: var(--color-text-primary); }
       h1 {
-        font-family: var(--mono);
-        font-size: clamp(2.5rem, 7vw, 3.8rem);
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        margin: 0;
+        font-family: var(--type-fontFamily-mono);
+        font-size: clamp(var(--type-fontSize-3xl), 7vw, var(--type-fontSize-5xl));
+        font-weight: var(--type-fontWeight-bold);
+        line-height: var(--type-lineHeight-tight);
+        letter-spacing: var(--type-letterSpacing-normal);
+        margin: var(--space-0);
       }
       .name {
-        font-family: var(--mono);
-        color: var(--text-2);
-        letter-spacing: 0.06em;
-        margin: 0.25rem 0 0;
+        font-family: var(--type-fontFamily-mono);
+        color: var(--color-text-secondary);
+        letter-spacing: var(--type-letterSpacing-wide);
+        margin: var(--space-1) var(--space-0) var(--space-0);
       }
       .tagline {
-        font-size: clamp(1.25rem, 3.5vw, 1.7rem);
-        margin: 1.5rem 0 0;
+        font-size: clamp(var(--type-fontSize-lg), 3.5vw, var(--type-fontSize-xl));
+        line-height: var(--type-lineHeight-snug);
+        margin: var(--space-5) var(--space-0) var(--space-0);
       }
       .promise {
-        color: var(--text-2);
-        max-width: 46rem;
-        margin: 1rem 0 0;
+        color: var(--color-text-secondary);
+        max-width: var(--layout-proseMaxWidth);
+        margin: var(--space-4) var(--space-0) var(--space-0);
       }
-      .chips { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 2rem 0 0; }
+      .chips { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-6) var(--space-0) var(--space-0); }
       .chip {
-        font-family: var(--mono);
-        font-size: 0.9rem;
-        padding: 0.4rem 0.8rem;
-        border-radius: 9999px;
-        border: 1px solid var(--border);
-        background: var(--elevated);
+        font-family: var(--type-fontFamily-mono);
+        font-size: var(--type-fontSize-sm);
+        padding: var(--space-2) var(--space-3);
+        border-radius: var(--radius-full);
+        border: 1px solid var(--color-border-default);
+        background: var(--color-background-elevated);
       }
-      .chip.human { color: var(--human); }
-      .chip.machine { color: var(--machine); }
-      .chip.neutral { color: var(--text-2); }
+      /* Human-amber carries emphasis: the value a person reads. */
+      .chip.human { color: var(--color-human-base); }
+      .chip.machine { color: var(--color-machine-base); }
+      .chip.neutral { color: var(--color-text-secondary); }
       .cards {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
-        gap: 1rem;
-        margin: 3rem 0 0;
+        grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-10) * 2), 1fr));
+        gap: var(--space-4);
+        margin: var(--space-7) var(--space-0) var(--space-0);
       }
       a.card {
         display: block;
         text-decoration: none;
-        color: var(--text);
-        background: var(--elevated);
-        border: 1px solid var(--border);
-        border-radius: 16px;
-        padding: 1.25rem 1.25rem 1.4rem;
-        transition: border-color 0.15s ease, transform 0.15s ease;
+        color: var(--color-text-primary);
+        background: var(--color-background-elevated);
+        border: 1px solid var(--color-border-default);
+        border-radius: var(--radius-lg);
+        padding: var(--space-5);
       }
-      a.card:hover { border-color: var(--machine); transform: translateY(-2px); }
-      a.card:focus-visible { outline: 2px solid var(--machine); outline-offset: 3px; border-color: var(--machine); }
-      a.card .k { font-family: var(--mono); font-size: 0.8rem; color: var(--machine); letter-spacing: 0.04em; }
-      a.card h2 { font-size: 1.15rem; margin: 0.4rem 0 0.3rem; }
-      a.card p { color: var(--muted); font-size: 0.92rem; margin: 0; }
+      a.card:hover { color: var(--color-text-primary); border-color: var(--color-machine-base); }
+      a.card:focus-visible { border-color: var(--color-machine-base); }
+      a.card .k {
+        font-family: var(--type-fontFamily-mono);
+        font-size: var(--type-fontSize-xs);
+        color: var(--color-machine-base);
+        letter-spacing: var(--type-letterSpacing-wide);
+      }
+      a.card h2 {
+        font-size: var(--type-fontSize-lg);
+        font-weight: var(--type-fontWeight-semibold);
+        line-height: var(--type-lineHeight-snug);
+        letter-spacing: var(--type-letterSpacing-tight);
+        margin: var(--space-2) var(--space-0) var(--space-1);
+      }
+      a.card p { color: var(--color-text-muted); font-size: var(--type-fontSize-sm); margin: var(--space-0); }
       footer {
-        max-width: 64rem;
-        margin: 0 auto;
-        padding: 0 1.5rem 3rem;
-        color: var(--muted);
-        font-family: var(--mono);
-        font-size: 0.85rem;
+        max-width: var(--layout-maxWidth);
+        margin: var(--space-0) auto;
+        padding: var(--space-0) var(--space-5) var(--space-7);
+        color: var(--color-text-muted);
+        font-family: var(--type-fontFamily-mono);
+        font-size: var(--type-fontSize-sm);
       }
-      footer a { color: var(--text-2); }
+      /* Motion only for visitors who have not asked for less of it. */
+      @media (prefers-reduced-motion: no-preference) {
+        a.card { transition: border-color 0.15s ease, transform 0.15s ease; }
+        a.card:hover { transform: translateY(calc(var(--space-1) * -0.5)); }
+      }
     </style>
   </head>
   <body>
     <main>
-      <!-- Chevron-M mark: machine-cyan + human-amber meeting at one node -->
-      <svg class="mark" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MIF mark">
-        <rect width="48" height="48" rx="10" fill="#0a0d13" />
+      <!-- Chevron-M mark: machine-cyan and human-amber meeting at one node.
+           Drawn inline so its colors follow the theme. -->
+      <svg class="mark" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="mif-mark-title">
+        <title id="mif-mark-title">MIF mark</title>
+        <rect class="field" x="0.5" y="0.5" width="47" height="47" rx="10" fill="var(--color-background-void)" stroke="var(--color-border-subtle)" />
         <g transform="translate(5.28 5.28) scale(0.78)" fill="none" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
-          <path d="M6 42 L6 6 L24 29" stroke="#34d3e8" />
-          <path d="M24 29 L42 6 L42 42" stroke="#f5b642" />
-          <path d="M24 25 L28 29 L24 33 L20 29 Z" fill="#e8eef6" stroke="none" />
+          <path class="machine" d="M6 42 L6 6 L24 29" stroke="var(--color-machine-base)" />
+          <path class="human" d="M24 29 L42 6 L42 42" stroke="var(--color-human-base)" />
+          <path class="node" d="M24 25 L28 29 L24 33 L20 29 Z" fill="var(--color-text-primary)" stroke="none" />
         </g>
       </svg>
 
@@ -124,9 +241,10 @@
 
       <p class="tagline">Written once. Read by both.</p>
       <p class="promise">
-        MIF is a vendor-neutral data model for portable AI memory. One artifact a
-        person reads and a parser reads &mdash; the same fields, the same meaning,
-        with no translation and no drift between them.
+        MIF is a vendor-neutral content model for typed, modeled information. One
+        artifact a person reads and a parser reads &mdash; the same fields, the
+        same meaning, with no translation and no drift between them. AI memory
+        is its first profile.
       </p>
 
       <div class="chips">
@@ -184,7 +302,7 @@
         <a class="card" href="/mif-release/">
           <span class="k">release</span>
           <h2>mif-release</h2>
-          <p>Numbered, immutable, verifiable releases of typed MIF records &mdash; built from a vault, attested, and carried to consuming systems through loaders.</p>
+          <p>Numbered, immutable, verifiable releases of typed MIF records &mdash; built from a bundle, attested, and carried to consuming systems through loaders.</p>
         </a>
         <a class="card" href="/mif-retrieval/">
           <span class="k">retrieval</span>

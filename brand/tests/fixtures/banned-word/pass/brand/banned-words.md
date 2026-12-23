@@ -1,0 +1,3 @@
+# Banned words
+
+frictionless

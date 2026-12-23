@@ -5,10 +5,9 @@
 
 # `.github` — modeled-information-format org configuration
 
-Org-wide community-health defaults, reusable attested quality-gate workflows,
-and the centralized signing/verification workflows for the **modeled-information-format**
-organization.
-
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![Docs](https://img.shields.io/badge/docs-modeled--information--format.github.io-5c4a32.svg)](https://modeled-information-format.github.io/docs/)
+[![CI](https://github.com/modeled-information-format/.github/actions/workflows/ci.yml/badge.svg)](https://github.com/modeled-information-format/.github/actions/workflows/ci.yml)
 [![auth: 6 least-privilege apps](https://img.shields.io/badge/auth-6%20least--privilege%20apps-F5B642?logo=github&logoColor=white)](docs/adr/ADR-011-least-privilege-app-fleet.md)
 [![apps manifest: jq-validated](https://img.shields.io/badge/apps%20manifest-jq--validated-34D3E8?logo=githubactions&logoColor=white)](auth/apps.json)
 [![app: ci](https://img.shields.io/badge/app-ci-34D3E8?logo=github&logoColor=white)](docs/onboarding/app/five-app-provisioning.md)
@@ -17,6 +16,10 @@ organization.
 [![app: automerge](https://img.shields.io/badge/app-automerge-F5B642?logo=github&logoColor=white)](docs/onboarding/app/five-app-provisioning.md)
 [![app: release](https://img.shields.io/badge/app-release-F2557D?logo=github&logoColor=white)](docs/onboarding/app/five-app-provisioning.md)
 [![app: issues](https://img.shields.io/badge/app-issues-1F6FEB?logo=github&logoColor=white)](docs/onboarding/app/five-app-provisioning.md)
+
+Org-wide community-health defaults, reusable attested quality-gate workflows,
+and the centralized signing/verification workflows for the Modeled Information
+Format (MIF) organization, **modeled-information-format**.
 
 ## GitHub Actions policy
 

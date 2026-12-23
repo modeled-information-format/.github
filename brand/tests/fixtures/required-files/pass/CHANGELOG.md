@@ -1,0 +1,3 @@
+# CHANGELOG
+
+Invented fixture file.

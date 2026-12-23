@@ -1,0 +1,6 @@
+{
+  "source": "example-org/somewhere",
+  "path": "brand/mif-brand.css",
+  "commit": "0123abc",
+  "sha256": "not-a-digest"
+}

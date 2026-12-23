@@ -32,6 +32,7 @@ related:
   - ADR-008-github-app-ci-identity.md
   - ADR-009-branch-protection-standardization.md
   - ADR-010-plugin-catalog-hub.md
+  - ADR-014-org-style-standard.md
 ---
 
 # ADR-002: Reusable Attested Quality-Gate Architecture

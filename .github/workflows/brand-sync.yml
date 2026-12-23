@@ -1,0 +1,255 @@
+---
+name: brand-sync
+
+# Copies the canonical brand stylesheet to every site repository (PRD 1.7).
+#
+# When brand/mif-brand.css changes on main, open (or update) ONE pull request
+# in each site repository that replaces its copy of mif-brand.css and rewrites
+# the mif-brand.css.lock beside it with the new commit and sha256. The
+# style-gate check in the target then passes on that pull request: the copy is
+# byte-identical to the canonical file at the commit the lock records.
+#
+# DISCOVERY, not a list. A site repository is any unarchived org repository
+# whose default branch holds `src/styles/mif-brand.css.lock` or
+# `site/src/styles/mif-brand.css.lock` (the two places style-gate looks). A
+# repository opts in by committing a lock file and out by removing it. Archived
+# repositories are skipped (PRD 9.2: they are synced when next unarchived).
+#
+# IDENTITY: the `catalog` App (auth/apps.json, ADR-011). The job must push a
+# branch and open a pull request in OTHER repositories, which GITHUB_TOKEN
+# cannot do. Of the six Apps only `catalog` and `automerge` hold both
+# contents:write and pull_requests:write. `catalog` is the fit: its recorded
+# purpose is exactly this shape of work (re-pin a vendored file to a new
+# upstream commit and open a pull request for it, as the catalog hub and
+# mif-rs's vendor-skills do), and it is installed on every repository.
+# `automerge` is the approving identity for bot pull requests and must stay
+# distinct from their author. `pages` and `release` have no pull_requests
+# permission, `ci` is read-only, `issues` has no contents permission. Each
+# token minted here is narrowed with permission-* inputs: discovery gets
+# contents:read over the org; a sync job gets contents:write and
+# pull-requests:write on its one target, and not the App's actions:write.
+#
+# The pull request is left for the target's own checks and a maintainer: this
+# workflow approves nothing and merges nothing.
+
+"on":
+  push:
+    branches: [main]
+    paths:
+      - brand/mif-brand.css
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Discover and build the change, but push nothing and open no pull request"
+        type: boolean
+        default: false
+      repo:
+        description: "Limit the run to a single owner/repo (optional)"
+        type: string
+        default: ""
+
+permissions: {}
+
+# One sync at a time; a newer canonical commit waits for the older run, then
+# updates the same pull requests.
+concurrency:
+  group: brand-sync
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    name: discover site repositories
+    # The lock records a commit of main; a manual run from another branch
+    # would record a commit that may never reach it.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+      has-targets: ${{ steps.build.outputs.has-targets }}
+    steps:
+      - name: Mint installation token (enumerate repositories, read-only)
+        id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.CATALOG_CLIENT_APP_ID }}
+          private-key: ${{ secrets.CATALOG_CLIENT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+
+      - name: Discover repositories that hold a lock file → matrix
+        id: build
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          # Explicit '' fallback: on push, inputs.repo is undefined, and with
+          # set -u below an unset variable would abort the step.
+          ONLY_REPO: ${{ inputs.repo || '' }}
+          SELF: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # To a file first, so a failed listing fails the step.
+          gh api --paginate installation/repositories \
+            --jq '.repositories[] | [.full_name, .default_branch, (.archived | tostring)] | @tsv' \
+            > repos.tsv
+
+          include="[]"
+          while IFS="$(printf '\t')" read -r repo branch archived; do
+            [ -n "${repo}" ] || continue
+            [ "${repo}" != "${SELF}" ] || continue
+            if [ -n "${ONLY_REPO}" ] && [ "${repo}" != "${ONLY_REPO}" ]; then
+              continue
+            fi
+            if [ "${archived}" = "true" ]; then
+              echo "::notice::${repo} is archived — skipping"
+              continue
+            fi
+            locks=""
+            for lock in src/styles/mif-brand.css.lock site/src/styles/mif-brand.css.lock; do
+              # No ref: the contents API reads the default branch.
+              if gh api "repos/${repo}/contents/${lock}" --jq '.path' >/dev/null 2>&1; then
+                locks="${locks:+${locks} }${lock}"
+              fi
+            done
+            [ -n "${locks}" ] || continue
+            echo "discovered site repository: ${repo} (${locks})"
+            include="$(jq -c \
+              --arg r "${repo}" --arg b "${branch}" --arg l "${locks}" \
+              '. + [{repo: $r, name: ($r | split("/")[1]), branch: $b, locks: $l}]' \
+              <<<"${include}")"
+          done < repos.tsv
+
+          matrix="$(jq -c -n --argjson inc "${include}" '{include: $inc}')"
+          echo "matrix=${matrix}" >>"${GITHUB_OUTPUT}"
+          if [ "$(jq 'length' <<<"${include}")" -gt 0 ]; then
+            echo "has-targets=true" >>"${GITHUB_OUTPUT}"
+          else
+            echo "has-targets=false" >>"${GITHUB_OUTPUT}"
+            echo "::notice::no site repository holds a mif-brand.css.lock — nothing to do"
+          fi
+
+  sync:
+    name: sync ${{ matrix.repo }}
+    needs: discover
+    if: needs.discover.outputs.has-targets == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.discover.outputs.matrix) }}
+    steps:
+      - name: Mint App token (scoped to this target repository)
+        id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.CATALOG_CLIENT_APP_ID }}
+          private-key: ${{ secrets.CATALOG_CLIENT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ matrix.name }}
+          # Branch push and pull request only. Narrowed on purpose: the App
+          # also holds actions:write, which this job must not receive.
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Checkout the canonical stylesheet (.github, brand/ only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: canonical
+          sparse-checkout: brand
+          persist-credentials: false
+
+      - name: Checkout target repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ matrix.repo }}
+          ref: ${{ matrix.branch }}
+          token: ${{ steps.token.outputs.token }}
+          path: target
+
+      - name: Replace the copy, rewrite the lock, open or update the pull request
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          APP_SLUG: ${{ steps.token.outputs.app-slug }}
+          # Passed via env, never interpolated into the script, so a
+          # discovered value cannot inject shell code.
+          REPO: ${{ matrix.repo }}
+          BASE: ${{ matrix.branch }}
+          LOCKS: ${{ matrix.locks }}
+          SOURCE: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+          DRY_RUN: ${{ inputs.dry-run || false }}
+        run: |
+          set -euo pipefail
+          canonical="${GITHUB_WORKSPACE}/canonical/brand/mif-brand.css"
+          [ -f "${canonical}" ] || { echo "::error::brand/mif-brand.css is missing at ${COMMIT}"; exit 1; }
+          sha256="$(sha256sum "${canonical}" | awk '{print $1}')"
+          branch="chore/brand-sync"
+          cd target
+
+          changed=()
+          # shellcheck disable=SC2086 # LOCKS is a space-separated list of fixed paths
+          for lock in ${LOCKS}; do
+            copy="${lock%.lock}"
+            # Already this exact file, and the lock says so: leave the recorded
+            # commit alone. It still names a commit holding these bytes.
+            if [ -f "${copy}" ] && cmp -s "${canonical}" "${copy}" && grep -q "\"${sha256}\"" "${lock}"; then
+              echo "${REPO}: ${copy} is already in sync"
+              continue
+            fi
+            cp "${canonical}" "${copy}"
+            printf '{\n  "source": "%s",\n  "path": "brand/mif-brand.css",\n  "commit": "%s",\n  "sha256": "%s"\n}\n' \
+              "${SOURCE}" "${COMMIT}" "${sha256}" > "${lock}"
+            changed+=("${copy}" "${lock}")
+          done
+          if [ "${#changed[@]}" -eq 0 ]; then
+            echo "::notice::${REPO} is already in sync with ${SOURCE}@${COMMIT} — nothing to do"
+            exit 0
+          fi
+
+          bot_id="$(gh api "users/${APP_SLUG}[bot]" --jq '.id')"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git checkout -q -B "${branch}"
+          git add -- "${changed[@]}"
+          if git diff --cached --quiet; then
+            echo "::notice::${REPO}: nothing to commit"
+            exit 0
+          fi
+          git commit -q -m "chore(brand): sync mif-brand.css to ${SOURCE}@${COMMIT:0:12}"
+          git show --stat --format='%H %s' HEAD
+
+          if [ "${DRY_RUN}" = "true" ]; then
+            echo "::notice::dry run — ${REPO} would be updated; nothing pushed"
+            exit 0
+          fi
+
+          # One branch, so one pull request per repository: a newer canonical
+          # commit replaces the branch, rebuilt on the current default branch.
+          git push --force origin "${branch}"
+
+          title="chore(brand): sync mif-brand.css from ${SOURCE}"
+          {
+            echo "Replaces this repository's copy of \`mif-brand.css\` with the canonical file and records where it came from."
+            echo
+            echo "- Source: \`${SOURCE}\`, \`brand/mif-brand.css\`"
+            echo "- Commit: https://github.com/${SOURCE}/commit/${COMMIT}"
+            echo "- sha256: \`${sha256}\`"
+            echo
+            echo "Files changed:"
+            echo
+            printf -- '- %s\n' "${changed[@]}"
+            echo
+            echo "Do not edit the copy here: change \`brand/mif-brand.css\` in \`${SOURCE}\` and this pull request is opened again. The \`style-gate\` check fails if the copy and its lock disagree."
+            echo
+            echo "Opened by the \`brand-sync\` workflow in \`${SOURCE}\`."
+          } > "${RUNNER_TEMP}/body.md"
+
+          pr="$(gh pr list --repo "${REPO}" --head "${branch}" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "${pr}" ]; then
+            gh api --method PATCH "repos/${REPO}/pulls/${pr}" \
+              -f title="${title}" -F body="@${RUNNER_TEMP}/body.md" --jq '.html_url'
+            echo "::notice::${REPO}: updated pull request #${pr}"
+          else
+            gh pr create --repo "${REPO}" --base "${BASE}" --head "${branch}" \
+              --title "${title}" --body-file "${RUNNER_TEMP}/body.md"
+          fi
