@@ -128,6 +128,9 @@ Each task in this milestone has the same sub-tasks:
   - [ ] 6.1 The sub-tasks above
   - [ ] 6.2 Stop describing mif-docs as only a Claude Code plugin in its
         README and site; it is a documentation skill suite
+  - [ ] 6.3 Document the `mif-mcp` server as a way to get the skills: it
+        delivers them over the MCP skills extension to any MCP client. Correct
+        the pages that call it an optional add-on with six tools
   - _Requirements: as task 4_
 
 - [ ] 7. `ontologies`
