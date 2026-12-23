@@ -40,16 +40,19 @@ Every repository in the `modeled-information-format` org is required to follow
 the same style as the `MIF` repository, on its website as well as in its files.
 An audit of all 20 org repositories on 2026-12-23 found that they do not:
 
-- **The brand stylesheet has drifted.** `mif-brand.css` exists in four different
-  versions across ten sites. Only the `mif-retrieval` version carries the
+- **The brand stylesheet has drifted.** `mif-brand.css` exists in at least four
+  different versions across ten sites. Only the `mif-retrieval` version carries the
   light-theme accents the brand tokens define.
-- **One live site has no brand styling.** `structured-madr` (smadr.dev) uses
-  Starlight's default colors.
-- **Three public repositories have docs and no site.** `mif-release`,
-  `obsidian-plugin` and `mnemonic` keep documentation in `docs/` that no site
-  publishes. The org landing page in `.github` is a hand-written `index.html`.
-- **Decision records sit in three folders.** `docs/adr`, `docs/adrs` and
-  `docs/decisions`, with different file naming in each.
+- **One live site has no brand styling.** `structured-madr` (smadr.dev), the
+  eleventh site, uses Starlight's default colors.
+- **Two public repositories have docs and no site.** `obsidian-plugin` and
+  `mnemonic` keep documentation in `docs/` that no site publishes. The org landing page in `.github` is a hand-written `index.html`.
+- **Decision records sit in four places.** `adr/` at the root of `MIF`, and
+  `docs/adr`, `docs/adrs` and `docs/decisions` elsewhere, with different file
+  naming.
+- **Six repositories have no license file.** `.github`, `doc-site`,
+  `modeled-information-format.github.io`, `research-harness-console`,
+  `design-patterns-for-ai` and `gdlc-sandbox`.
 - **Docs folders differ.** Five repositories have all four Diataxis folders
   (tutorials, how-to, reference, explanation), seven have some, six have none.
 - **Sites run different framework versions.** Astro 6.4 to 7.5 and Starlight
@@ -78,9 +81,9 @@ The result is then applied to every repository.
 
 - All 20 org repositories pass one shared style check on their default branch.
 - One version of `mif-brand.css` exists; every site's copy is byte-identical to
-  the canonical file.
+  the canonical file at the commit that site last synced.
 - Every public repository with documentation publishes it on a branded site: 13
-  sites after this work, up from 10.
+  branded sites after this work. Today there are 11 sites, 10 of them branded.
 - One `STYLE-GUIDE.md` in `.github` is the only place the rules are stated, and
   the org docs site publishes it.
 - Decision records live at `docs/adr/ADR-NNN-title.md`, in Structured MADR
@@ -111,7 +114,9 @@ light-theme overrides on `:root[data-theme='light']`, taken from the brand
 tokens.
 
 1.3 WHEN a repository builds a site, the site SHALL load a copy of
-`mif-brand.css` that is byte-identical to the canonical file.
+`mif-brand.css`, and the repository SHALL record the commit of the canonical
+file the copy was taken from. The copy SHALL be byte-identical to the canonical
+file at that commit.
 
 1.4 Site source files other than `mif-brand.css` SHALL NOT contain a hard-coded
 hex color; they SHALL reference a CSS custom property.
@@ -122,6 +127,10 @@ which SHALL keep its own name, domain and logo and apply requirement 1.3.
 1.6 Every repository README SHALL open as the `MIF` README does: the social
 preview image, the project name as the title, then the badge row. For
 `structured-madr` the image SHALL be its own.
+
+1.7 WHEN the canonical `mif-brand.css` changes, a workflow in `.github` SHALL
+open a pull request in each unarchived site repository that updates the copy
+and the recorded commit.
 
 ### 2. Voice and wording
 
@@ -137,7 +146,8 @@ it names an Obsidian folder as such.
 ### 3. Site structure
 
 3.1 Every site SHALL be built with Astro and Starlight at one pinned version
-pair, the same in every repository.
+pair, the same in every repository. The org landing page in `.github` is the
+one exception: it stays a single hand-written page under requirement 3.5.
 
 3.2 Every site's sidebar SHALL contain the "MIF ecosystem" group linking the org
 root, the specification and the sibling sites.
@@ -145,8 +155,7 @@ root, the specification and the sibling sites.
 3.3 IF a site's home page uses the splash template, THEN the page SHALL carry
 the ecosystem links as hero actions, since that template shows no sidebar.
 
-3.4 The public repositories `mif-release`, `obsidian-plugin` and `mnemonic`
-SHALL each publish a Starlight site built from their existing `docs/` folder.
+3.4 The public repositories `obsidian-plugin` and `mnemonic` SHALL each publish a Starlight site built from their existing `docs/` folder.
 
 3.5 The org landing page in `.github` SHALL take its colors, type and spacing
 from the brand tokens.
@@ -158,11 +167,16 @@ from the brand tokens.
 configuration. It SHALL also contain `.editorconfig`, which `mif-rs` and
 `mnemonic` have and `MIF` gains.
 
-4.2 The `.editorconfig` and markdownlint configuration SHALL be the same in
-every repository, copied from `.github`.
+4.2 WHERE a repository has no `LICENSE`, it SHALL gain the MIT license. This
+applies to the six repositories named in the problem statement, private ones
+included. An existing license SHALL NOT be changed.
 
 4.3 The private repository `mif-repo-template` SHALL meet requirements 1.6, 2.x,
-4.x, 5.x and 6.x and SHALL NOT gain a site.
+4.x, 6.x and 7.4, and 5.x for any decision record it holds, and SHALL NOT gain
+a site.
+
+4.4 The `.editorconfig` and markdownlint configuration SHALL be the same in
+every repository, copied from `.github`.
 
 ### 5. Decision records
 
@@ -189,8 +203,9 @@ when the first document of that kind exists.
 7.1 The `.github` repository SHALL provide a reusable `style-gate` workflow.
 
 7.2 WHEN a pull request is opened, the `style-gate` workflow SHALL fail IF a
-copy of `mif-brand.css` differs from the canonical file, a hard-coded hex color
-appears outside it, a banned word appears, a decision record sits outside the
+copy of `mif-brand.css` differs from the canonical file at its recorded commit,
+a hard-coded hex color appears in a site source file other than `mif-brand.css`,
+a banned word appears, a decision record sits outside the
 `docs/adr` or is misnamed, a Diataxis folder has another name, or a file
 required by 4.1 is missing.
 
@@ -199,6 +214,14 @@ the rule broken.
 
 7.4 Every repository SHALL call the `style-gate` workflow on pull requests, with
 every action pinned to a commit SHA.
+
+7.5 The hex color check SHALL NOT read the brand tokens file, SVG and image
+assets, or build output such as a committed `dist/`.
+
+7.6 The `style-gate` check SHALL be a required check on every public
+repository. On the three private repositories it SHALL run on pull requests and
+SHALL NOT be required, since the org's plan has no branch protection for
+private repositories.
 
 ### 8. Written style guide
 
@@ -221,7 +244,9 @@ it for exact values.
 fetched default branch and SHALL reach the default branch through a pull request.
 
 9.2 IF a repository is archived, THEN it SHALL be unarchived, changed by pull
-request, redeployed if it has a site, and archived again.
+request, redeployed if it has a site, and archived again. An archived
+repository is held to the standard as of that pull request and is exempt from
+requirement 1.7 until it is next unarchived.
 
 9.3 A pull request SHALL pass the repository's own existing checks before it is
 merged.
@@ -255,15 +280,15 @@ merged.
   merged in `.github`.
 - **M3: sites that already carry the brand.** `MIF`, `doc-site`,
   `claude-code-plugins`, `mif-docs-plugin`, `ontologies`, `mif-rs`,
-  `mif-retrieval`.
+  `mif-retrieval`, `mif-release`.
 - **M4: `structured-madr`.**
-- **M5: new sites.** `mif-release`, `obsidian-plugin`, `mnemonic`.
+- **M5: new sites.** `obsidian-plugin`, `mnemonic`.
 - **M6: repositories without a site.** `modeled-information-format.github.io`,
   `mif-repo-template`, `design-patterns-for-ai`, `gdlc-sandbox`.
 - **M7: archived repositories.** `gdlc`, `research-harness-template`,
   `research-harness-console`, `design-system`.
 - **M8: the check is required.** `style-gate` added to branch protection in
-  every repository.
+  every public repository.
 
 Each milestone is merged before the next starts.
 
