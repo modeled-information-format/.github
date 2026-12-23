@@ -46,7 +46,11 @@ Every repository task starts and ends with the same steps, written once here:
   local clone. Report anything this list gets wrong before changing a file.
 - **Gate:** run the repository's own checks and the `style-gate` workflow.
 - **PR:** push the branch and open a pull request.
-- **Merge:** merge after review; redeploy the site if the repository has one.
+- **Preview:** if the repository has a site, build it from the branch and serve
+  it locally at the live site's base path. The owner looks at it there before
+  the pull request is approved.
+- **Merge:** merge after review and the owner's approval; redeploy the site if
+  the repository has one.
 
 ## M1: the plan
 
@@ -249,3 +253,6 @@ The open question on docs folders for `research-harness-console` and
   - [ ] 22.3 Confirm all 20 default branches pass it
   - [ ] 22.4 Remove every worktree and branch this plan created
   - _Requirements: 7.4, 7.6, 9.3_
+
+Requirements 9.1, 9.3 and 9.4 apply to every task above through the shared
+Audit, Gate, PR, Preview and Merge steps.

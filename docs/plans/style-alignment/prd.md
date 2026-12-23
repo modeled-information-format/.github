@@ -251,6 +251,11 @@ requirement 1.7 until it is next unarchived.
 9.3 A pull request SHALL pass the repository's own existing checks before it is
 merged.
 
+9.4 WHEN a pull request changes a site, the site SHALL be built from the branch
+and served on the maintainer's machine at the same base path the live site
+uses, and the maintainer SHALL see it there, before the pull request is
+approved.
+
 ## Scope & Non-Goals
 
 - **In scope:** all 20 repositories in the org. Active: `.github`, `MIF`,
