@@ -64,11 +64,11 @@ Every repository task starts and ends with the same steps, written once here:
 - [ ] 2. Build the standard in `.github`
   - [ ] 2.1 Move the `mif-brand` skill in unchanged, with its tokens, brand
         reference and assets
-  - [ ] 2.2 Merge the versions of `mif-brand.css` found on the ten sites into
-        one canonical file with dark values and light overrides
-  - [ ] 2.3 Decide the pinned Astro and Starlight version pair; write one
-        decision record for it, the copied stylesheet, the `docs/adr` location
-        and the folder names
+  - [ ] 2.2 Merge the four versions of `mif-brand.css` found on the eleven
+        sites into one canonical file with dark values and light overrides
+  - [ ] 2.3 Write one decision record for the pinned versions (Astro 7.5.1,
+        Starlight 0.43.3), the copied stylesheet, the `docs/adr` location and
+        the folder names
   - [ ] 2.4 Add the canonical `.editorconfig` and markdownlint configuration
   - [ ] 2.5 Write `STYLE-GUIDE.md` covering PRD sections 1 to 6, each rule
         written down from what `MIF` and the existing sites do
@@ -152,9 +152,9 @@ Each task in this milestone has the same sub-tasks:
 ## M4: structured-madr
 
 - [ ] 11. `structured-madr`
-  - [ ] 11.1 Add the canonical `mif-brand.css` and its recorded commit; keep
-        the Structured MADR title, domain and logo
-  - [ ] 11.2 Add the "MIF ecosystem" sidebar group and hero links
+  - [ ] 11.1 Replace `mif-brand.css` with the canonical copy and record its
+        commit; keep the Structured MADR title, domain and logo
+  - [ ] 11.2 Check the "MIF ecosystem" sidebar group and add the hero links
   - [ ] 11.3 Move to the pinned versions and rebuild the committed `dist/`
   - [ ] 11.4 Required files, lint configuration, `style-gate`; rename
         `docs/decisions` to `docs/adr` and the site's `guides` to `how-to`

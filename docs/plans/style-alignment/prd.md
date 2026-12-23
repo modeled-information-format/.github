@@ -38,13 +38,12 @@ entity:
 
 Every repository in the `modeled-information-format` org is required to follow
 the same style as the `MIF` repository, on its website as well as in its files.
-An audit of all 20 org repositories on 2026-12-23 found that they do not:
+An audit of the default branch of all 20 org repositories on 2026-12-23 found
+that they do not:
 
-- **The brand stylesheet has drifted.** `mif-brand.css` exists in at least four
-  different versions across ten sites. Only the `mif-retrieval` version carries the
+- **The brand stylesheet has drifted.** `mif-brand.css` exists in four
+  different versions across eleven sites. Only the `mif-retrieval` version carries the
   light-theme accents the brand tokens define.
-- **One live site has no brand styling.** `structured-madr` (smadr.dev), the
-  eleventh site, uses Starlight's default colors.
 - **Two public repositories have docs and no site.** `obsidian-plugin` and
   `mnemonic` keep documentation in `docs/` that no site publishes. The org landing page in `.github` is a hand-written `index.html`.
 - **Decision records sit in four places.** `adr/` at the root of `MIF`, and
@@ -83,7 +82,7 @@ The result is then applied to every repository.
 - One version of `mif-brand.css` exists; every site's copy is byte-identical to
   the canonical file at the commit that site last synced.
 - Every public repository with documentation publishes it on a branded site: 13
-  branded sites after this work. Today there are 11 sites, 10 of them branded.
+  branded sites after this work, up from 11.
 - One `STYLE-GUIDE.md` in `.github` is the only place the rules are stated, and
   the org docs site publishes it.
 - Decision records live at `docs/adr/ADR-NNN-title.md`, in Structured MADR
@@ -145,8 +144,8 @@ it names an Obsidian folder as such.
 
 ### 3. Site structure
 
-3.1 Every site SHALL be built with Astro and Starlight at one pinned version
-pair, the same in every repository. The org landing page in `.github` is the
+3.1 Every site SHALL be built with Astro 7.5.1 and Starlight 0.43.3, the newest
+pair in use in the org on 2026-12-23, pinned exactly in every repository. The org landing page in `.github` is the
 one exception: it stays a single hand-written page under requirement 3.5.
 
 3.2 Every site's sidebar SHALL contain the "MIF ecosystem" group linking the org
@@ -299,8 +298,6 @@ Each milestone is merged before the next starts.
 
 ## Open Questions
 
-- Which Astro and Starlight version pair is the pinned one? The newest pair in
-  use today is Astro 7.5 with Starlight 0.43.
 - `design-patterns-for-ai` is an Obsidian bundle with its own `STYLE-BRIEF.md`.
   Does the org style guide replace that file or sit beside it?
 - `research-harness-console` and `design-system` have no Diataxis docs and no
