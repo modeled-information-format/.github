@@ -152,7 +152,9 @@ job approves once per head commit and then waits for the people.
   is updated in that run. That PR is about to merge and would put the others
   behind again, so an update now would spend a CI run for nothing.
 - A PR that is behind `main` and whose required checks have failed is not
-  updated; the run prints a warning naming the failed check. It needs a person.
+  updated; the run prints a warning naming the failed check. If a job was
+  cancelled, not failed, the job reruns it (see *The App can rerun workflow
+  jobs*); a failed check needs a person.
 - An approved, armed PR whose required checks failed gets the same warning.
 
 **Security.** The job never checks out or executes repository or PR code. Do not
@@ -192,6 +194,19 @@ add a `checkout` to this workflow.
   the App's update runs as the App, with every Actions secret those jobs
   reference. Keep secrets out of PR-triggered jobs that install or run
   dependency code.
+- *The App can rerun workflow jobs* (`actions: write`, owner decision
+  2026-12-23). A job that GitHub cancels (no macOS runner was free, a runner
+  was preempted) reaches no verdict and GitHub never retries it, so an approved
+  PR waited until someone clicked rerun. The job reruns the cancelled jobs of
+  the pull-request runs on the PR's head commit, one job at a time, so a job
+  that failed is never rerun (GitHub reruns the jobs that depend on a rerun
+  job). A workflow run is left alone after three attempts. The token for this
+  carries `actions: write` and nothing else, and is minted only when a PR's
+  required checks failed. `actions: write` also allows cancelling runs and
+  approving a fork's runs; this workflow calls neither. A job that a person
+  cancelled on purpose is rerun too: request changes on the PR to stop that.
+  Set `rerun-cancelled: false` in a caller to switch it off. Until the App has
+  the permission, the run prints a warning and does everything else.
 - *The App can write workflow files* (`workflows: write`, owner decision
   2026-12-22). GitHub refuses a branch update by an App across a change under
   `.github/workflows` without it, and every `github-actions` Dependabot merge
@@ -303,7 +318,7 @@ on the run list means a blocked trigger.
 ## Prerequisites
 
 The org automerge App must have `pull_requests: write`,
-`contents: write` and `workflows: write`, and be installed org-wide (it is — verify with
+`contents: write`, `workflows: write` and `actions: write`, and be installed org-wide (it is — verify with
 `GET /orgs/modeled-information-format/installation` via an App JWT if in doubt;
 its `repository_selection` is `all` for an org-wide install). Its approval is what
 satisfies branch

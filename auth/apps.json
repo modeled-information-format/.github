@@ -57,13 +57,14 @@
       ]
     },
     "automerge": {
-      "purpose": "Dependabot auto-approve and merge, and approving the catalog hub's own re-pin PRs. Neither Dependabot nor the catalog App can approve their own PR; this App supplies the non-author approval identity. workflows:write (added 2026-12-22) exists for one call only: the Dependabot auto-merge job brings an allowed Dependabot PR up to date with main, and GitHub refuses a branch update by an App across a change under .github/workflows without it. From this commit on, the reusable workflow and the catalog hub narrow each token they mint with permission-* inputs, and only the branch-update step receives workflows:write. A caller still pinned to an older reusable mints an un-narrowed token; re-pin it. Also reused (2026-07-12) by research-harness-template's monitor.yml/monitor-gate.yml (research-harness-template's own ADR-0019, distinct from this org's ADR-019; Epic #416): its contents:write + pull_requests:write is the same set those workflows need to commit a monitoring review branch and open/merge-gate its PR, so no new app was provisioned.",
+      "purpose": "Dependabot auto-approve and merge, and approving the catalog hub's own re-pin PRs. Neither Dependabot nor the catalog App can approve their own PR; this App supplies the non-author approval identity. workflows:write (added 2026-12-22) exists for one call only: the Dependabot auto-merge job brings an allowed Dependabot PR up to date with main, and GitHub refuses a branch update by an App across a change under .github/workflows without it. From this commit on, the reusable workflow and the catalog hub narrow each token they mint with permission-* inputs, and only the branch-update step receives workflows:write. A caller still pinned to an older reusable mints an un-narrowed token; re-pin it. actions:write (added 2026-12-23) exists for one call only: the same job reruns a job that GitHub cancelled (no runner available) on a Dependabot PR, never one that failed; that step's token carries actions:write and nothing else. Also reused (2026-07-12) by research-harness-template's monitor.yml/monitor-gate.yml (research-harness-template's own ADR-0019, distinct from this org's ADR-019; Epic #416): its contents:write + pull_requests:write is the same set those workflows need to commit a monitoring review branch and open/merge-gate its PR, so no new app was provisioned.",
       "id_variable": "AUTOMERGE_CLIENT_APP_ID",
       "key_secret": "AUTOMERGE_CLIENT_APP_PRIVATE_KEY",
       "permissions": {
         "contents": "write",
         "pull_requests": "write",
-        "workflows": "write"
+        "workflows": "write",
+        "actions": "write"
       },
       "install_on": "all",
       "consumers": [
