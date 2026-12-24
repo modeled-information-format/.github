@@ -262,7 +262,7 @@ out its own entry.
 | mnemonic | `https://modeled-information-format.github.io/mnemonic/` |
 | MIF for Obsidian | `https://modeled-information-format.github.io/obsidian-plugin/` |
 | Structured MADR | `https://smadr.dev/` |
-| Specification (mif-spec.dev) | `https://mif-spec.dev/` |
+| Specification (mif-spec.dev) | `https://mif-spec.dev/introduction/` |
 
 Labels are sentence case, except a project's own name, which is written as
 the project writes it. Links end with a slash. A site may add an entry of its

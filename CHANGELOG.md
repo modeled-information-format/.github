@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **[Style guide]**: the sidebar entry "Specification (mif-spec.dev)" now
+  links to `https://mif-spec.dev/introduction/`. `https://mif-spec.dev/` is the
+  landing page since the domain moved to the org site.
+
 - The landing page's "Specification" card now opens the specification's first
   page, `https://mif-spec.dev/introduction/`. After `mif-spec.dev` became the
   address of the org site, the card led back to the landing page itself.
