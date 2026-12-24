@@ -376,20 +376,48 @@ is created when its first document exists.
 Inherited from: `doc-site`, `mif-retrieval` and `mif-docs-plugin`, which have
 all four folders under these names.
 
-Exception: `MIF` keeps its existing documents flat in `docs/`, such as
+### Links in a site's content folder
+
+A site may publish a folder through a tracked link, such as
+`site/src/content/docs/how-to` leading to `docs/how-to`. The link's name is
+the URL segment the site publishes, so a link to a folder is named as a
+folder is. These names are wrong for a folder and for a link:
+
+| Wrong name | Right name |
+| --- | --- |
+| `tutorial` | `tutorials` |
+| `how-tos`, `howto`, `guides` | `how-to` |
+| `concepts`, `explanations` | `explanation` |
+| `references` | `reference` |
+
+A link to the decision records is named `adr`. `decisions` and `adrs` are
+wrong names for it.
+
+Inherited from: `mif-release`, whose site links `tutorials`, `how-to`,
+`reference`, `explanation` and `adr` under these names.
+
+### Exceptions
+
+`MIF` keeps its existing documents flat in `docs/`, such as
 `docs/okf-conformance.md`. Its specification cites them by path.
 
-Exception: `mif-rs` keeps `docs/references/errors/`. That folder is the
-published address of its RFC 9457 problem types,
+`mif-rs` keeps `docs/references/errors/`. That folder is the published
+address of its RFC 9457 problem types,
 `https://modeled-information-format.github.io/mif-rs/references/errors/<slug>/v1`,
-which is live and compiled into released binaries. The exception covers that
-folder in that repository only, and is defined in `brand/style-gate.sh` in
-this repository.
+which is live and compiled into released binaries. Its site serves that
+address through the link `site/src/content/docs/references`, which leads to
+`docs/references`. The exception covers that folder and that one link, in
+that repository only. Any other file under `docs/references/` there fails,
+and so does the same link in another repository. The exception is defined in
+`brand/style-gate.sh` in this repository.
 
 Checked by: `style-gate` fails when a Diataxis folder has another name, such
-as `tutorial`, `guides` or `references`, or when one of the four holds no
-document. It reads `docs/` and a site's `src/content/docs/`. It does not check
-that a document sits in the right folder. That is checked by review.
+as `tutorial`, `guides` or `references`, when a tracked link to a folder has
+one of the wrong names above, or when one of the four folders holds no
+document. It reads `docs/` and a site's `src/content/docs/`, and judges the
+folders and links directly under them. A link that leads to one file is not
+judged. It does not check that a document sits in the right folder. That is
+checked by review.
 
 ### Plans and specs
 
@@ -406,6 +434,32 @@ Checked by: review.
 This repository provides a reusable workflow, `style-gate`. Every repository
 calls it on pull requests, with every action pinned to a commit SHA.
 
+The calling job grants `contents: read` and `actions: read`, and names the
+reusable workflow by its full commit SHA. The reference is written on the
+`uses:` line itself, in one piece. It is not folded onto the next line with
+`uses: >-`.
+
+```yaml
+jobs:
+  style-gate:
+    permissions:
+      contents: read
+      actions: read
+    uses: modeled-information-format/.github/.github/workflows/reusable-style-gate.yml@52452d3710b417bb91ca963e2d193d1da136ade8
+```
+
+The commit a caller pins is the commit of the rules it runs: the gate script
+is taken from the same commit as the workflow. On 2026-12-24 every caller
+pins `52452d3710b417bb91ca963e2d193d1da136ade8`. A rule added to the gate
+after that commit, such as the check of link names in section 6, reaches a
+repository when its caller is pinned to a later commit of this repository's
+default branch.
+
+Checked by: the org `pin-check` workflow fails a reference that is not a full
+commit SHA. It reads a reference on the `uses:` line and one folded onto the
+next line alike. That the reference is on the `uses:` line is checked by
+review.
+
 `style-gate` fails a pull request when any of these is true. Each failure
 names the file, the line and the rule broken.
 
@@ -415,7 +469,7 @@ names the file, the line and the rule broken.
 | Hex colors | A hard-coded hex color appears in a site source file other than `mif-brand.css`, including pages reached through a `src/content/docs` link or a link inside that folder; fenced code and inline code spans in Markdown are exempt |
 | Banned words | A term from `brand/banned-words.txt` appears |
 | Decision records | A record sits outside `docs/adr`, or is misnamed |
-| Docs folders | A Diataxis folder has another name, or is empty |
+| Docs folders | A Diataxis folder, or a tracked link to a folder, has a wrong name, or a Diataxis folder is empty |
 | Required files | A file from section 4 is missing |
 
 | Repository kind | Status of the check |
@@ -440,6 +494,10 @@ These rules have no automatic check. A reviewer checks them.
   specs are kept.
 - Whether new and changed Markdown passes markdownlint.
 - Links from one repository to a file that moved in another.
+- Whether a caller writes the gate reference on the `uses:` line.
+- Whether a site's page that publishes this guide matches it. The sync
+  workflow keeps that page current; see [How the style guide page is
+  updated](#how-the-style-guide-page-is-updated).
 
 ## How stylesheet copies are updated
 
@@ -462,3 +520,53 @@ shasum -a 256 src/styles/mif-brand.css
 ```
 
 The digest matches the `sha256` field of the lock file beside it.
+
+## How the style guide page is updated
+
+The org docs site publishes this guide as a reference page, built from
+`doc-site` at `docs/reference/style-guide.md`. The page is not a byte copy of
+this file. It has three parts:
+
+1. The page's own frontmatter. The site owns it, and the sync never changes
+   it.
+2. A note that names the commit of this repository the text is from.
+3. This guide, without its title line, and with each relative link made an
+   absolute link to this repository on github.com.
+
+A lock file sits beside the page, `docs/reference/style-guide.md.lock`. It has
+the same four fields as a stylesheet lock.
+
+```json
+{
+  "source": "modeled-information-format/.github",
+  "path": "STYLE-GUIDE.md",
+  "commit": "<40-char sha>",
+  "sha256": "<hex digest of STYLE-GUIDE.md at that commit>"
+}
+```
+
+`sha256` is the digest of `STYLE-GUIDE.md` at `commit`, not of the page. To
+check a lock by hand, in a clone of this repository:
+
+```bash
+git show <commit>:STYLE-GUIDE.md | shasum -a 256
+```
+
+The page is updated the way a stylesheet copy is:
+
+1. Change `STYLE-GUIDE.md` in this repository, by pull request.
+2. When the change reaches the default branch, the sync workflow rebuilds the
+   page in each unarchived repository whose default branch holds
+   `docs/reference/style-guide.md.lock`, and rewrites the lock.
+3. It opens one pull request per repository, on the same branch as a
+   stylesheet sync. When both are out of date, the one pull request carries
+   both.
+4. Merge it, then redeploy the site.
+
+Never edit the page's text. A page edited by hand no longer matches what the
+guide gives, and the next sync puts it back. `style-gate` does not check the
+page.
+
+A repository opts in by committing the lock file beside an existing page. The
+script that builds the page is
+[`brand/style-guide-page.sh`](brand/style-guide-page.sh).

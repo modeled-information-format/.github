@@ -8,8 +8,10 @@
 #                     and its tests, then brand/tests/run.sh, offline: one
 #                     passing and at least one failing fixture tree per rule,
 #                     the check that a lock's commit is on the default branch,
-#                     and the shell scripts inside brand-sync.yml, run as
-#                     written against a stub `gh` (workflow-tests.sh).
+#                     the shell scripts inside brand-sync.yml, run as written
+#                     against a stub `gh` (workflow-tests.sh), the style guide
+#                     page builder (style-guide-page-tests.sh) and the shell
+#                     script inside pin-check.yml (pin-check-tests.sh).
 #
 # Other repositories call the reusable instead; see its header for usage.
 name: style-gate-ci
@@ -42,11 +44,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: ShellCheck the gate and its tests
+      - name: ShellCheck the gate, the page builder and their tests
         run: |
           set -euo pipefail
           shellcheck --version
-          shellcheck brand/style-gate.sh brand/tests/run.sh brand/tests/workflow-tests.sh
+          shellcheck brand/style-gate.sh brand/style-guide-page.sh brand/tests/run.sh \
+            brand/tests/workflow-tests.sh brand/tests/style-guide-page-tests.sh \
+            brand/tests/pin-check-tests.sh
       - name: Run the fixture tests
         run: |
           set -euo pipefail

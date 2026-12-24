@@ -21,6 +21,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 workflow="${BRAND_SYNC_WORKFLOW:-${here}/../../.github/workflows/brand-sync.yml}"
 canonical="${here}/fixtures/brand-css-copy/canonical.css"
+page_builder="${here}/../style-guide-page.sh"
 
 command -v jq >/dev/null 2>&1 || { echo "workflow-tests: jq is required"; exit 2; }
 
@@ -173,6 +174,39 @@ else
     "exit code ${code}" "matrix: ${matrix}" "$(cat "${work}/discover.log")"
 fi
 
+# The style guide page is found the same way, by its lock file: beside a
+# stylesheet lock, or alone.
+cat >>"${work}/repos.tsv" <<EOF
+example-org/docs-only${tab}main${tab}false
+EOF
+cat >"${work}/status-page" <<'EOF'
+example-org/site-a src/styles/mif-brand.css.lock 200
+example-org/site-a docs/reference/style-guide.md.lock 200
+example-org/docs-only docs/reference/style-guide.md.lock 200
+example-org/old-site docs/reference/style-guide.md.lock 200
+EOF
+discover "${work}/status-page"
+matrix="$(sed -n 's/^matrix=//p' "${work}/output")"
+want='{"include":[{"repo":"example-org/site-a","name":"site-a","branch":"main","locks":"src/styles/mif-brand.css.lock docs/reference/style-guide.md.lock"},{"repo":"example-org/docs-only","name":"docs-only","branch":"main","locks":"docs/reference/style-guide.md.lock"}]}'
+if [ "${code}" -eq 0 ] && [ "${matrix}" = "${want}" ]; then
+  ok "discover: a style guide page lock is found, beside a stylesheet lock or alone; archived is skipped"
+else
+  not_ok "discover: a style guide page lock is found, beside a stylesheet lock or alone; archived is skipped" \
+    "exit code ${code}" "matrix: ${matrix}" "$(cat "${work}/discover.log")"
+fi
+
+cat >"${work}/status-bad" <<'EOF'
+example-org/site-a docs/reference/style-guide.md.lock 403
+EOF
+discover "${work}/status-bad"
+if [ "${code}" -ne 0 ] && grep -q '^::error::example-org/site-a: reading docs/reference/style-guide.md.lock' "${work}/discover.log" &&
+  ! grep -q '^matrix=' "${work}/output"; then
+  ok "discover: a page lock lookup that answers 403 fails the step and writes no matrix"
+else
+  not_ok "discover: a page lock lookup that answers 403 fails the step and writes no matrix" \
+    "exit code ${code}" "output: $(cat "${work}/output")" "$(cat "${work}/discover.log")"
+fi
+
 for bad in 403 500 none; do
   cat >"${work}/status-bad" <<EOF
 example-org/site-a src/styles/mif-brand.css.lock 200
@@ -190,7 +224,7 @@ done
 
 # ---- sync: a stale pull request is closed when the target is in sync ----------
 
-run_block "Replace the copy, rewrite the lock, open or update the pull request" >"${work}/sync.sh"
+run_block "Replace the copies, rewrite the locks, open or update the pull request" >"${work}/sync.sh"
 if [ -s "${work}/sync.sh" ]; then
   ok "the sync script is found in the workflow"
 else
@@ -200,13 +234,43 @@ fi
 commit="89abcdef0123456789abcdef0123456789abcdef"
 sha256="$(sha256_of "${canonical}")"
 
-# make_target <name> <in-sync|out-of-sync> <with-branch|no-branch>: a bare
-# `origin` whose main holds a copy and its lock, and a workspace laid out as
-# the job's: canonical/ and target/.
+# The canonical style guide of these tests, and the page a site keeps of it.
+guide_text='# Example style guide
+
+The rules, with [a link](brand/mif-brand.css).
+'
+page_frontmatter='---
+title: Example style guide
+description: The page keeps this frontmatter.
+---'
+old_commit="0000000000000000000000000000000000000001"
+
+# make_target <name> <in-sync|out-of-sync> <with-branch|no-branch>
+#   [<no-page|page-current|page-stale|page-edited>]: a bare `origin` whose main
+# holds a copy and its lock, and a workspace laid out as the job's: canonical/
+# and target/. With a page state, main also holds the style guide page and its
+# lock: current (built from the canonical guide at an earlier commit), stale
+# (built from an earlier text of the guide) or edited by hand.
 make_target() {
-  local ws="${work}/$1" seed="${work}/$1-seed"
+  local ws="${work}/$1" seed="${work}/$1-seed" page_state="${4:-no-page}"
   mkdir -p "${ws}/canonical/brand" "${ws}/tmp" "${seed}/src/styles"
   cp "${canonical}" "${ws}/canonical/brand/mif-brand.css"
+  cp "${page_builder}" "${ws}/canonical/brand/style-guide-page.sh"
+  printf '%s' "${guide_text}" >"${ws}/canonical/STYLE-GUIDE.md"
+  if [ "${page_state}" != "no-page" ]; then
+    mkdir -p "${seed}/docs/reference"
+    printf '%s\n\nNot built yet.\n' "${page_frontmatter}" >"${seed}/docs/reference/style-guide.md"
+    if [ "${page_state}" = "page-stale" ]; then
+      printf '# Example style guide\n\nAn earlier text.\n' >"${ws}/tmp/earlier-guide.md"
+    else
+      cp "${ws}/canonical/STYLE-GUIDE.md" "${ws}/tmp/earlier-guide.md"
+    fi
+    bash "${page_builder}" "${ws}/tmp/earlier-guide.md" "${seed}/docs/reference/style-guide.md" \
+      "${seed}/docs/reference/style-guide.md.lock" "example-org/.github" "${old_commit}" >/dev/null
+    if [ "${page_state}" = "page-edited" ]; then
+      printf 'A line added by hand.\n' >>"${seed}/docs/reference/style-guide.md"
+    fi
+  fi
   git init -q --bare "${ws}/origin.git"
   git -C "${ws}/origin.git" symbolic-ref HEAD refs/heads/main
   git -C "${seed}" init -q
@@ -235,7 +299,9 @@ make_target() {
   git_quiet clone -q "${ws}/origin.git" "${ws}/target"
 }
 
-# sync <name> <open pr number or ''> <dry run: true|false>
+# sync <name> <open pr number or ''> <dry run: true|false>. The lock files the
+# job was given are in `locks`.
+locks="src/styles/mif-brand.css.lock"
 sync() {
   local ws="${work}/$1"
   : >"${work}/gh.log"
@@ -243,7 +309,7 @@ sync() {
   (cd "${ws}" &&
     env PATH="${work}/bin:${PATH}" STUB_LOG="${work}/gh.log" STUB_OPEN_PR="$2" GH_TOKEN=stub \
       GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false \
-      APP_SLUG=stub-app REPO="example-org/site-a" BASE=main LOCKS="src/styles/mif-brand.css.lock" \
+      APP_SLUG=stub-app REPO="example-org/site-a" BASE=main LOCKS="${locks}" \
       SOURCE="example-org/.github" COMMIT="${commit}" DRY_RUN="$3" \
       GITHUB_WORKSPACE="${ws}" RUNNER_TEMP="${ws}/tmp" bash "${work}/sync.sh") >"${work}/sync.log" 2>&1 || code=$?
 }
@@ -312,6 +378,82 @@ make_target update out-of-sync with-branch
 sync update 7 false
 check "sync, target out of date, pull request already open: it is updated, not closed" called '^api --method PATCH repos/example-org/site-a/pulls/7 '
 check "sync, target out of date, pull request already open: no second pull request" not_called '^pr \(close\|create\)'
+
+# ---- sync: the style guide page -------------------------------------------------
+
+locks="src/styles/mif-brand.css.lock docs/reference/style-guide.md.lock"
+page="docs/reference/style-guide.md"
+# on_branch <name> <path>: the file as the pushed sync branch holds it.
+on_branch() { git -C "${work}/$1/origin.git" show "chore/brand-sync:$2" 2>/dev/null; }
+changed_files() { git -C "${work}/$1/origin.git" diff --name-only main chore/brand-sync 2>/dev/null | LC_ALL=C sort | tr '\n' ' '; }
+branch_changes() { [ "$(changed_files "$1")" = "$2" ]; }
+branch_page_has() { on_branch "$1" "${page}" | grep -Fq -- "$2"; }
+guide_sha256="$(printf '%s' "${guide_text}" | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | awk '{print $1}')"
+
+make_target page-stale in-sync no-branch page-stale
+sync page-stale "" false
+check "sync, page out of date: the script succeeds" exited 0
+check "sync, page out of date: a pull request is opened on the same branch" called '^pr create --repo example-org/site-a --base main --head chore/brand-sync '
+check "sync, page out of date: the title names the style guide page" called '--title chore(brand): sync the style guide page from example-org/.github'
+check "sync, page out of date: only the page and its lock change" branch_changes page-stale "${page} ${page}.lock "
+check "sync, page out of date: the page holds the canonical text, links made absolute" branch_page_has page-stale \
+  'The rules, with [a link](https://github.com/example-org/.github/blob/main/brand/mif-brand.css).'
+check "sync, page out of date: the page names the canonical commit" branch_page_has page-stale "/blob/${commit}/STYLE-GUIDE.md)."
+check "sync, page out of date: the page keeps its own frontmatter" branch_page_has page-stale 'description: The page keeps this frontmatter.'
+want_lock="$(printf '{\n  "source": "example-org/.github",\n  "path": "STYLE-GUIDE.md",\n  "commit": "%s",\n  "sha256": "%s"\n}' "${commit}" "${guide_sha256}")"
+if [ "$(on_branch page-stale "${page}.lock")" = "${want_lock}" ]; then
+  ok "sync, page out of date: the lock records the canonical commit and the guide's sha256"
+else
+  not_ok "sync, page out of date: the lock records the canonical commit and the guide's sha256" \
+    "lock on the branch:" "$(on_branch page-stale "${page}.lock")" "$(cat "${work}/sync.log")"
+fi
+
+make_target page-current in-sync no-branch page-current
+sync page-current "" false
+check "sync, page and stylesheet current: the script succeeds" exited 0
+check "sync, page and stylesheet current: nothing is opened or closed" not_called '^pr \(close\|create\)'
+check "sync, page and stylesheet current: no branch is pushed" branch_gone page-current
+
+make_target page-current-stale-pr in-sync with-branch page-current
+sync page-current-stale-pr 7 false
+check "sync, page and stylesheet current, stale pull request open: it is closed" called '^pr close 7 --repo example-org/site-a --comment '
+check "sync, page and stylesheet current, stale pull request open: the branch is deleted" branch_gone page-current-stale-pr
+
+make_target page-edited in-sync no-branch page-edited
+sync page-edited "" false
+check "sync, page edited by hand: a pull request is opened" called '^pr create '
+check "sync, page edited by hand: only the page changes, back to the canonical text" branch_changes page-edited "${page} "
+if on_branch page-edited "${page}" | grep -Fq 'A line added by hand.'; then
+  not_ok "sync, page edited by hand: the added line is gone" "$(on_branch page-edited "${page}")"
+else
+  ok "sync, page edited by hand: the added line is gone"
+fi
+
+make_target both out-of-sync no-branch page-stale
+sync both "" false
+check "sync, stylesheet and page out of date: one pull request" called '^pr create '
+check "sync, stylesheet and page out of date: the title names both" called '--title chore(brand): sync mif-brand.css and the style guide page from example-org/.github'
+check "sync, stylesheet and page out of date: all four files change" branch_changes both \
+  "${page} ${page}.lock src/styles/mif-brand.css src/styles/mif-brand.css.lock "
+
+make_target css-only out-of-sync no-branch page-current
+sync css-only "" false
+check "sync, stylesheet out of date, page current: the page is left alone" branch_changes css-only \
+  "src/styles/mif-brand.css src/styles/mif-brand.css.lock "
+check "sync, stylesheet out of date, page current: the title is the stylesheet's" called '--title chore(brand): sync mif-brand.css from example-org/.github'
+
+make_target page-dry in-sync no-branch page-stale
+sync page-dry "" true
+check "sync, page out of date, dry run: nothing is pushed or opened" not_called '^pr create'
+check "sync, page out of date, dry run: no branch" branch_gone page-dry
+
+# A page lock with no page beside it is an error, not a skip.
+make_target page-missing in-sync no-branch page-current
+git -C "${work}/page-missing/target" rm -q "${page}"
+git_quiet -C "${work}/page-missing/target" commit -q -m "remove the page"
+sync page-missing "" false
+check "sync, lock without a page: the step fails" exited 2
+check "sync, lock without a page: nothing is opened" not_called '^pr create'
 
 echo
 echo "workflow tests: ${passed} passed, ${failed} failed"

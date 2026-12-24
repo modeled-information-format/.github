@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **[CI]**: the reusable `pin-check` workflow reads a reference folded onto
+  the line after `uses: >-`, `uses: >`, `uses: |` or a bare `uses:`, and
+  judges it as it judges one on the `uses:` line: a full 40-character commit
+  SHA, with `./` paths and digest-pinned containers exempt. Such a reference
+  was never checked. A folded value with a second line, or with no line under
+  it, fails.
+- **[Style gate]**: the docs-folders rule judges the name of a tracked link
+  to a folder directly under `docs/` or a site's content folder, as it judges
+  a folder's. A link named `tutorial`, `how-tos`, `howto`, `guides`,
+  `concepts`, `explanations` or `references` fails, and so does a link named
+  `decisions` or `adrs`: the link to the decision records is named `adr`. The
+  `mif-rs` exception now also covers its link
+  `site/src/content/docs/references`, while it leads to `docs/references`, in
+  that repository only.
 - **[Style gate]**: the hex-color, banned-word and docs-folders rules read
   site pages reached through a tracked `src/content/docs` link, such as a
   repository's `docs/` folder. A link that points outside the repository
@@ -63,12 +77,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   against the style guide and names the file, line and rule for each failure.
 - **[CI]**: the `brand-sync` workflow, which opens a pull request in each
   unarchived site repository when the canonical stylesheet changes.
+- **[CI]**: `brand-sync` also keeps a site's style guide page current. When
+  `STYLE-GUIDE.md` changes, it rebuilds `docs/reference/style-guide.md` and
+  the `style-guide.md.lock` beside it in each unarchived repository that holds
+  that lock, in the same pull request as a stylesheet sync. The page keeps its
+  own frontmatter. `brand/style-guide-page.sh` builds the page.
+- **[Tests]**: tests for the page builder and for the script inside
+  `pin-check.yml`, run by `brand/tests/run.sh`.
 - **[Lint]**: the canonical `.editorconfig` and `.markdownlint.json` at the
   root, with identical copies under `brand/` for other repositories to copy.
 - **[Repo]**: the MIT `LICENSE` and this changelog.
 
 ### Changed
 
+- **[Style guide]**: section 6 states the rule for links in a site's content
+  folder. The section on checks says that a caller writes the gate reference
+  on the `uses:` line and records the commit callers pin. A new section says
+  how the style guide page is updated.
+- **[Docs]**: `docs/README.md` and `docs/adr/README.md` link to pages that
+  exist: the `MIF` records at `docs/adr/`, and the docs site's `how-to` and
+  `explanation` sections. The task list ticks the tasks that are merged.
 - **[Style guide]**: states five decisions. `MIF` keeps its existing documents
   flat in `docs/`, since its specification cites them by path. Plans and
   specs go in `docs/specs/<topic>/` or `docs/plans/<topic>/`. markdownlint

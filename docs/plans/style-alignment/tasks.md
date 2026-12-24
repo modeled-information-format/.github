@@ -2,7 +2,7 @@
 id: b4212413-f5b8-48c0-b157-014b4abc71a1
 type: procedural
 created: '2026-12-23T22:27:23Z'
-modified: '2026-12-23T22:27:23Z'
+modified: '2026-12-24T11:59:32Z'
 namespace: spec/kiro/tasks/org-style
 title: 'Tasks: Org-wide MIF style alignment'
 tags:
@@ -40,6 +40,9 @@ numbered task is one pull request in one repository, made in its own worktree
 and merged before the next milestone starts. Tasks 3 to 21 are each done by one
 agent working in one repository.
 
+A ticked task is merged on the default branch of its repository. The ticks
+were last checked against each default branch on 2026-12-24.
+
 Every repository task starts and ends with the same steps, written once here:
 
 - **Audit:** fetch the remote and read the default branch as it is now, not a
@@ -54,34 +57,34 @@ Every repository task starts and ends with the same steps, written once here:
 
 ## M1: the plan
 
-- [ ] 1. Merge this plan in `.github`
-  - [ ] 1.1 Add `docs/plans/style-alignment/prd.md` and `tasks.md`
-  - [ ] 1.2 Link both from `docs/README.md`
+- [x] 1. Merge this plan in `.github`
+  - [x] 1.1 Add `docs/plans/style-alignment/prd.md` and `tasks.md`
+  - [x] 1.2 Link both from `docs/README.md`
   - _Requirements: 9.1_
 
 ## M2: the shared standard
 
-- [ ] 2. Build the standard in `.github`
-  - [ ] 2.1 Move the `mif-brand` skill in unchanged, with its tokens, brand
+- [x] 2. Build the standard in `.github`
+  - [x] 2.1 Move the `mif-brand` skill in unchanged, with its tokens, brand
         reference and assets
-  - [ ] 2.2 Merge the four versions of `mif-brand.css` found on the eleven
+  - [x] 2.2 Merge the four versions of `mif-brand.css` found on the eleven
         sites into one canonical file with dark values and light overrides
-  - [ ] 2.3 Write one decision record for the pinned versions (Astro 7.5.3,
+  - [x] 2.3 Write one decision record for the pinned versions (Astro 7.5.3,
         Starlight 0.43.4), the copied stylesheet, the `docs/adr` location and
         the folder names
-  - [ ] 2.4 Add the canonical `.editorconfig` and markdownlint configuration
-  - [ ] 2.5 Write `STYLE-GUIDE.md` covering PRD sections 1 to 6, each rule
+  - [x] 2.4 Add the canonical `.editorconfig` and markdownlint configuration
+  - [x] 2.5 Write `STYLE-GUIDE.md` covering PRD sections 1 to 6, each rule
         written down from what `MIF` and the existing sites do
-  - [ ] 2.6 Write the reusable `style-gate` workflow with its six checks, each
+  - [x] 2.6 Write the reusable `style-gate` workflow with its six checks, each
         reporting file, line and rule; the hex color check skips the tokens
         file, SVG and image assets, and build output
-  - [ ] 2.7 Test `style-gate` against one passing and one failing fixture per
+  - [x] 2.7 Test `style-gate` against one passing and one failing fixture per
         check
-  - [ ] 2.8 Write the sync workflow that opens a copy pull request in each
+  - [x] 2.8 Write the sync workflow that opens a copy pull request in each
         unarchived site repository when the canonical stylesheet changes
-  - [ ] 2.9 Restyle the org landing page `index.html` from the tokens; it stays
+  - [x] 2.9 Restyle the org landing page `index.html` from the tokens; it stays
         one hand-written page
-  - [ ] 2.10 Bring `.github`'s own files and docs folders into line, add the
+  - [x] 2.10 Bring `.github`'s own files and docs folders into line, add the
         MIT `LICENSE`, and call `style-gate` on its pull requests
   - _Requirements: 1.1, 1.2, 1.7, 3.5, 4.2, 4.4, 5.1, 7.1, 7.2, 7.3, 7.5, 8.1,
     8.2_
@@ -102,55 +105,58 @@ Each task in this milestone has the same sub-tasks:
 - arrange `docs/` in the four Diataxis folders, with `tutorials` plural;
 - call `style-gate` on pull requests.
 
-- [ ] 3. `doc-site`
-  - [ ] 3.1 The sub-tasks above
-  - [ ] 3.2 Publish `STYLE-GUIDE.md` from `.github` as a reference page
-  - [ ] 3.3 Add the MIT `LICENSE`
+- [x] 3. `doc-site`
+  - [x] 3.1 The sub-tasks above
+  - [x] 3.2 Publish `STYLE-GUIDE.md` from `.github` as a reference page
+  - [x] 3.3 Add the MIT `LICENSE`
   - _Requirements: 1.3, 1.4, 1.5, 1.6, 2.1, 2.2, 2.3, 3.1, 3.2, 3.3, 4.1, 4.2,
     4.4, 5.1, 5.2, 5.3, 6.1, 7.4, 8.1, 8.3_
 
-- [ ] 4. `MIF`
-  - [ ] 4.1 The sub-tasks above; released schema snapshots are not edited
-  - [ ] 4.2 Move the root `adr/` folder to `docs/adr/`, keep every record's
+- [x] 4. `MIF`
+  - [x] 4.1 The sub-tasks above; released schema snapshots are not edited
+  - [x] 4.2 Move the root `adr/` folder to `docs/adr/`, keep every record's
         number, and fix links to them in this and other repositories
-  - [ ] 4.3 Add `.editorconfig`
+  - [x] 4.3 Add `.editorconfig`
   - _Requirements: 1.3 to 1.6, 2.1 to 2.3, 3.1 to 3.3, 4.1, 4.4, 5.1 to 5.3,
     6.1, 7.4_
 
-- [ ] 5. `claude-code-plugins`
-  - [ ] 5.1 The sub-tasks above
-  - [ ] 5.2 Change the `project-standards` skills and audit to agree with
+- [x] 5. `claude-code-plugins`
+  - [x] 5.1 The sub-tasks above
+  - [x] 5.2 Change the `project-standards` skills and audit to agree with
         `STYLE-GUIDE.md`: `docs/adr/ADR-NNN-kebab-title.md`, `tutorials`, and
         the README opening; update its tests and evals
   - _Requirements: as task 4, and 8.4_
 
-- [ ] 6. `mif-docs-plugin`
-  - [ ] 6.1 The sub-tasks above
-  - [ ] 6.2 Stop describing mif-docs as only a Claude Code plugin in its
+- [x] 6. `mif-docs-plugin`
+  - [x] 6.1 The sub-tasks above
+  - [x] 6.2 Stop describing mif-docs as only a Claude Code plugin in its
         README and site; it is a documentation skill suite
-  - [ ] 6.3 Document the `mif-mcp` server as a way to get the skills: it
+  - [x] 6.3 Document the `mif-mcp` server as a way to get the skills: it
         delivers them over the MCP skills extension to any MCP client. Correct
         the pages that call it an optional add-on with six tools
   - _Requirements: as task 4_
 
 - [ ] 7. `ontologies`
-  - [ ] 7.1 The sub-tasks above; rename `docs/decisions` to `docs/adr` and
+  - [x] 7.1 The sub-tasks above; rename `docs/decisions` to `docs/adr` and
         `tutorial` to `tutorials`
-  - [ ] 7.2 Bring the `feat/starlight-site` worktree branch into line or retire
+  - [x] 7.2 Bring the `feat/starlight-site` worktree branch into line or retire
         it, since it shares this repository
+  - [ ] 7.3 Convert the four records in `docs/adr` to Structured MADR. They
+        were moved and renamed in 7.1 and still carry their earlier
+        frontmatter, so requirement 5.2 is not met yet
   - _Requirements: as task 4_
 
-- [ ] 8. `mif-rs`
-  - [ ] 8.1 The sub-tasks above
+- [x] 8. `mif-rs`
+  - [x] 8.1 The sub-tasks above
   - _Requirements: as task 4_
 
-- [ ] 9. `mif-retrieval`
-  - [ ] 9.1 The sub-tasks above; its inline hero mark styles move into the
+- [x] 9. `mif-retrieval`
+  - [x] 9.1 The sub-tasks above; its inline hero mark styles move into the
         canonical file in task 2.2, so no local additions remain
   - _Requirements: as task 4_
 
-- [ ] 10. `mif-release`
-  - [ ] 10.1 The sub-tasks above, on the site it already has under `site/`;
+- [x] 10. `mif-release`
+  - [x] 10.1 The sub-tasks above, on the site it already has under `site/`;
         rename `docs/decisions` to `docs/adr` and `tutorial` to `tutorials`
   - _Requirements: as task 4_
 

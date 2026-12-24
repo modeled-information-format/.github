@@ -5,7 +5,7 @@ the **DRY principle**, every fact has exactly one home and this hub only *links*
 
 - **Ecosystem-level docs** (attestation/SLSA concepts, the gate map, the promotion
   pipeline, the central reusable workflows, the catalog-updater) live in the
-  **deployed docs site** — Astro Starlight at `modeled-information-format.github.io`, served from this `.github` repo:
+  **deployed docs site** — Astro Starlight at `modeled-information-format.github.io`, built from the `doc-site` repo:
   **<https://modeled-information-format.github.io/docs/>**
 - **Per-repo specifics** live in each project repo's own Diátaxis docs, indexed by
   that repo's `docs/README.md`.
@@ -14,19 +14,17 @@ the **DRY principle**, every fact has exactly one home and this hub only *links*
 
 | Quadrant | Start here |
 | --- | --- |
-| Ecosystem hub (map) | <https://modeled-information-format.github.io/docs/ecosystem/> |
-| Tutorial | <https://modeled-information-format.github.io/docs/tutorials/verify-your-first-attested-release/> |
-| How-to | <https://modeled-information-format.github.io/docs/guides/onboard-a-repo/> |
-| Reference | <https://modeled-information-format.github.io/docs/reference/quality-gate-workflows/> |
-| Explanation | <https://modeled-information-format.github.io/docs/concepts/> |
+| Ecosystem hub (map) | <https://modeled-information-format.github.io/docs/> |
+| Tutorial | <https://modeled-information-format.github.io/docs/tutorials/getting-started/> |
+| How-to | <https://modeled-information-format.github.io/docs/how-to/migration/> |
+| Reference | <https://modeled-information-format.github.io/docs/reference/org-governance/> |
+| Explanation | <https://modeled-information-format.github.io/docs/explanation/design-rationale/> |
 
 ## In-scope project repos (their own Diátaxis docs)
 
 | Repo | What it is | Its docs |
 | --- | --- | --- |
-| `rust-template` | Production Rust crate template (just recipes, SLSA L3, crates.io trusted publishing) | [docs/README.md](https://github.com/modeled-information-format/rust-template/blob/main/docs/README.md) |
-| `attested-iac-template` | Copier template for attested OpenTofu/Terraform (Trivy + Checkov gates) | [docs/README.md](https://github.com/modeled-information-format/attested-iac-template/blob/main/docs/README.md) |
-| `attested-pipeline-template` | Language-agnostic attested release pipeline template (Copier) | [docs/README.md](https://github.com/modeled-information-format/attested-pipeline-template/blob/main/docs/README.md) |
+| `mif-repo-template` | Language-agnostic attested release pipeline template (Copier); a private repo, so the link opens for org members only | [docs/README.md](https://github.com/modeled-information-format/mif-repo-template/blob/main/docs/README.md) |
 | `claude-code-plugins` | Attested Claude Code plugin marketplace (catalog-admission, fail-closed) | [docs/README.md](https://github.com/modeled-information-format/claude-code-plugins/blob/main/docs/README.md) |
 
 ## Operating this org
