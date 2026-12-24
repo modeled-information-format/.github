@@ -218,16 +218,17 @@ out its own entry.
 | mif-rs | `https://modeled-information-format.github.io/mif-rs/` |
 | mif-release | `https://modeled-information-format.github.io/mif-release/` |
 | mif-retrieval | `https://modeled-information-format.github.io/mif-retrieval/` |
-| mif-docs plugin | `https://modeled-information-format.github.io/mif-docs-plugin/` |
+| mif-docs | `https://modeled-information-format.github.io/mif-docs-plugin/` |
 | Ontology corpus | `https://modeled-information-format.github.io/ontologies/` |
-| Research harness | `https://modeled-information-format.github.io/research-harness-template/` |
 | Plugin marketplace | `https://modeled-information-format.github.io/claude-code-plugins/` |
 | Structured MADR | `https://smadr.dev/` |
 | Specification (mif-spec.dev) | `https://mif-spec.dev/` |
 
 Labels are sentence case. Links end with a slash. A site may add an entry of
 its own after these, as `ontologies` does for the ontology registry. When a
-new site is published, it gains a row here and an entry on every site.
+new site is published, it gains a row here and an entry on every site. A
+retired project has no row: `research-harness-template` is archived and is
+not listed.
 
 Inherited from: `mif-retrieval`, whose group is the fullest, and the same
 group on `doc-site`, `mif-rs`, `mif-release`, `mif-docs-plugin`, `ontologies`,
@@ -331,8 +332,9 @@ Inherited from: `doc-site`, `mif-retrieval` and `mif-docs-plugin`, which have
 all four folders under these names.
 
 Checked by: `style-gate` fails when a Diataxis folder has another name, such
-as `tutorial` or `guides`. It does not check that a document sits in the right
-folder, or that a folder is not empty. Those are checked by review.
+as `tutorial` or `guides`, or when one of the four holds no document. It reads
+`docs/` and a site's `src/content/docs/`. It does not check that a document
+sits in the right folder. That is checked by review.
 
 ## How the rules are checked
 
@@ -348,7 +350,7 @@ names the file, the line and the rule broken.
 | Hex colors | A hard-coded hex color appears in a site source file other than `mif-brand.css` |
 | Banned words | A term from `brand/banned-words.txt` appears |
 | Decision records | A record sits outside `docs/adr`, or is misnamed |
-| Docs folders | A Diataxis folder has another name |
+| Docs folders | A Diataxis folder has another name, or is empty |
 | Required files | A file from section 4 is missing |
 
 | Repository kind | Status of the check |
@@ -369,7 +371,7 @@ These rules have no automatic check. A reviewer checks them.
 - The org landing page's use of the tokens.
 - The content of required files, and whether the lint configurations match
   the canonical copies.
-- Empty Diataxis folders, and whether a document is in the right folder.
+- Whether a document is in the right Diataxis folder.
 - Links from one repository to a file that moved in another.
 
 ## How stylesheet copies are updated
