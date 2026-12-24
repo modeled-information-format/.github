@@ -86,8 +86,30 @@ stylesheet defines, so the mark follows the theme.
 Inherited from: `mif-retrieval`, whose home page mark is drawn with classes
 and variables. The brand skill states the same rule.
 
-Checked by: `style-gate`. The check does not read the brand tokens file, SVG
-and image assets, or build output such as a committed `dist/`.
+Checked by: `style-gate`. The check reads the tracked files under `src/` and
+`site/src/`. Where `src/content/docs` or `site/src/content/docs` is a tracked
+symbolic link to a folder in the same repository, such as `docs/`, it reads
+that folder as site content too, and reports a finding at the file's real
+path. A link that points outside the repository fails the check. The check
+does not read the brand tokens file, SVG and image assets, or build output
+such as a committed `dist/`.
+
+A site may also track links inside its content folder, at any depth: a link
+to a folder, such as `site/src/content/docs/adr` to `docs/adr`, or a link to
+one file. The check follows each link to the tracked folder or file it leads
+to in the same repository and reads that. A finding names the real path of
+the file, once, however many links lead to it. A link that leaves the
+repository, loops, or leads to nothing that is tracked fails the check, and
+the gate does not open it. The banned-word check treats these links the same
+way, and the brand stylesheet check treats a linked copy or lock file so.
+
+In Markdown and MDX, a hex value in a fenced code block or in an inline code
+span (`` `#34D3E8` ``) is data and is not flagged, so a reference page can
+document colors. A hex value in a style attribute, a `<style>` block, an SVG
+or HTML attribute, or bare prose is flagged. In MDX, a value in a template
+literal inside a JSX expression of the same line, such as
+``color={`#34D3E8`}``, is flagged too: that is code the page runs, not a code
+span.
 
 ### Logo and favicon
 
@@ -98,7 +120,15 @@ Every site uses the chevron-M logo and favicon from the skill's assets.
 | Logo | `src/assets/logo-dark.svg` and `src/assets/logo-light.svg`, set in the Starlight `logo` option with `replacesTitle: true` |
 | Favicon | `public/favicon.svg`, the same file as the skill's `assets/favicon.svg` |
 
-Inherited from: `MIF`.
+In light theme the header logo and the org landing page logo are the mark in
+one dark ink. The two-color mark is not placed on a light background there.
+
+Inside a home page illustration the chevron-M mark keeps its two colors in
+light theme, darkened by the stylesheet.
+
+Inherited from: `MIF`. The one-ink rule is the brand reference's. The
+two-color mark inside an illustration is what the home pages of `MIF`,
+`doc-site`, `claude-code-plugins` and `mif-docs-plugin` do.
 
 Exception: `structured-madr` keeps its own name, its own domain (smadr.dev)
 and its own logo. It uses the canonical stylesheet like every other site.
@@ -294,6 +324,18 @@ Checked by: `style-gate` fails when a required file is missing. It does not
 check what a file says, which license a `LICENSE` holds, or whether a lint
 configuration matches the canonical copy. Those are checked by review.
 
+### Markdown lint
+
+markdownlint applies to new and changed files. An accepted decision record is
+not reformatted to satisfy it.
+
+Line length is not limited. The canonical configuration turns `MD013` off.
+
+Inherited from: `MIF`, whose configuration turns `MD013` off and whose
+accepted records are left as they were written.
+
+Checked by: review.
+
 ## 5. Decision records
 
 | Item | Rule | Inherited from |
@@ -302,9 +344,12 @@ configuration matches the canonical copy. Those are checked by review.
 | File name | `ADR-NNN-kebab-title.md` | `MIF` |
 | Number | Three digits, in sequence from `001` | `MIF` |
 | Format | Structured MADR | `structured-madr` |
-| Validation | The `structured-madr` action, with its `path` input set to `docs/adr` | `structured-madr` |
+| Validation | The `structured-madr` action, with `path` set to `docs/adr` and `pattern` set to `ADR-*.md` | `structured-madr` |
 
 A full path looks like `docs/adr/ADR-007-github-raw-urls-for-schema-ids.md`.
+
+The `pattern` input matters: the action's default, `**/*.md`, also reads the
+folder's `README.md` and fails it as a record.
 
 A record that moves keeps its number. Every link to it in the same repository
 is updated in the same pull request.
@@ -331,10 +376,30 @@ is created when its first document exists.
 Inherited from: `doc-site`, `mif-retrieval` and `mif-docs-plugin`, which have
 all four folders under these names.
 
+Exception: `MIF` keeps its existing documents flat in `docs/`, such as
+`docs/okf-conformance.md`. Its specification cites them by path.
+
+Exception: `mif-rs` keeps `docs/references/errors/`. That folder is the
+published address of its RFC 9457 problem types,
+`https://modeled-information-format.github.io/mif-rs/references/errors/<slug>/v1`,
+which is live and compiled into released binaries. The exception covers that
+folder in that repository only, and is defined in `brand/style-gate.sh` in
+this repository.
+
 Checked by: `style-gate` fails when a Diataxis folder has another name, such
-as `tutorial` or `guides`, or when one of the four holds no document. It reads
-`docs/` and a site's `src/content/docs/`. It does not check that a document
-sits in the right folder. That is checked by review.
+as `tutorial`, `guides` or `references`, or when one of the four holds no
+document. It reads `docs/` and a site's `src/content/docs/`. It does not check
+that a document sits in the right folder. That is checked by review.
+
+### Plans and specs
+
+A repository keeps its plan and spec documents in `docs/specs/<topic>/` or in
+`docs/plans/<topic>/`. Both are accepted.
+
+Inherited from: `mif-retrieval`, which uses `docs/specs/<topic>/`, and this
+repository, which uses `docs/plans/<topic>/`.
+
+Checked by: review.
 
 ## How the rules are checked
 
@@ -347,7 +412,7 @@ names the file, the line and the rule broken.
 | Check | Fails when |
 | --- | --- |
 | Stylesheet copy | A copy of `mif-brand.css` differs from the canonical file at the commit its lock file names, or that commit is not on this repository's default branch |
-| Hex colors | A hard-coded hex color appears in a site source file other than `mif-brand.css` |
+| Hex colors | A hard-coded hex color appears in a site source file other than `mif-brand.css`, including pages reached through a `src/content/docs` link or a link inside that folder; fenced code and inline code spans in Markdown are exempt |
 | Banned words | A term from `brand/banned-words.txt` appears |
 | Decision records | A record sits outside `docs/adr`, or is misnamed |
 | Docs folders | A Diataxis folder has another name, or is empty |
@@ -371,7 +436,9 @@ These rules have no automatic check. A reviewer checks them.
 - The org landing page's use of the tokens.
 - The content of required files, and whether the lint configurations match
   the canonical copies.
-- Whether a document is in the right Diataxis folder.
+- Whether a document is in the right Diataxis folder, and where plans and
+  specs are kept.
+- Whether new and changed Markdown passes markdownlint.
 - Links from one repository to a file that moved in another.
 
 ## How stylesheet copies are updated

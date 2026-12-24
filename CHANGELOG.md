@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **[Style gate]**: the hex-color, banned-word and docs-folders rules read
+  site pages reached through a tracked `src/content/docs` link, such as a
+  repository's `docs/` folder. A link that points outside the repository
+  fails the check. In Markdown, a hex value in an inline code span is data
+  and is not flagged; a tracker number such as `Discussion #151372` is not
+  read as a color.
+- **[Style guide]**: decision records are validated with `pattern` set to
+  `ADR-*.md`, so the `README.md` beside them is not read as a record.
+- **[Style gate]**: the docs-folders rule fails a folder named `references`.
+  The Diataxis folder is `reference`.
+- **[Style gate]**: one stated exception to that rule: `mif-rs` keeps
+  `docs/references/errors/`, the published address of its RFC 9457 problem
+  types. It is defined in the gate, for that repository and that folder only;
+  the repository is known from `GITHUB_REPOSITORY` in CI and from the `origin`
+  remote in a local run.
+- **[Style gate]**: a tracked file that is a symbolic link is no longer
+  opened through the link. Its target is worked out from the link text. A
+  link to a tracked file of the same repository is read, and a finding names
+  the real path of that file. A link that leaves the repository, loops, or
+  leads to no tracked file fails the check and is never opened. This covers
+  the hex-color, banned-word and brand-css-copy rules.
+- **[Style gate]**: the hex-color and banned-word rules follow folder links
+  inside a site's content folder, at any depth, such as
+  `site/src/content/docs/adr` to `docs/adr`. The pages behind such a link
+  were not read. A file reached by more than one link is reported once.
+- **[Style gate]**: in MDX, a hex value in a template literal inside a JSX
+  expression, such as ``color={`#34D3E8`}``, is flagged. A Markdown inline
+  code span is still data.
+- **[Style gate]**: the gate reads bytes (`LC_ALL=C`), so a multibyte
+  character beside a match, such as the en dash in `(#140–#144)`, no longer
+  stops BSD awk with exit code 2.
+- **[Style gate]**: the gate runs on a subfolder of a repository that tracks
+  a `src/content/docs` link. It exited with code 128.
+- **[Style gate]**: the docs-folders rule checks a linked content folder that
+  lies under `docs/`, such as `docs/site`, as a docs root of its own.
+
 ### Added
 
 - **[Brand]**: the `mif-brand` skill at `brand/skill/`, moved in
@@ -31,6 +69,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **[Style guide]**: states five decisions. `MIF` keeps its existing documents
+  flat in `docs/`, since its specification cites them by path. Plans and
+  specs go in `docs/specs/<topic>/` or `docs/plans/<topic>/`. markdownlint
+  applies to new and changed files, and accepted decision records are not
+  reformatted for it. Line length is not limited. Inside a home page
+  illustration the chevron-M mark keeps its two colors in light theme; the
+  one-ink rule covers the header logo and the landing page logo.
 - **[Site]**: the org landing page `index.html` takes every color, font,
   spacing step and radius from the brand tokens, follows the visitor's light or
   dark preference, shows a focus ring on every link, and moves nothing for a

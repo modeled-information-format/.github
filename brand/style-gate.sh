@@ -17,6 +17,8 @@
 #                    canonical file at the commit the lock records, and that
 #                    commit is on the canonical repository's default branch
 #   hex-color        no hard-coded hex color in site source outside mif-brand.css
+#                    (in Markdown, fenced code and inline code spans are data
+#                    and are not read)
 #   banned-word      no banned word in README.md or docs prose
 #   adr-location     decision records live at docs/adr/ADR-NNN-kebab-title.md
 #   docs-folders     the Diataxis folders are named tutorials, how-to,
@@ -43,19 +45,46 @@
 #                              that check the lock's commit and read the
 #                              canonical file. Without one they are anonymous.
 #   GITHUB_API_URL             the API root (default https://api.github.com)
+#   GITHUB_REPOSITORY          in CI, the repository being checked
+#                              (owner/name). It decides whether a stated
+#                              exception (see EXCEPTIONS below) applies.
+#   STYLE_GATE_REPOSITORY      for tests and local runs: the repository to
+#                              check as. Ignored when GITHUB_ACTIONS is `true`.
+#
+# Which repository is being checked: GITHUB_REPOSITORY in CI; otherwise
+# STYLE_GATE_REPOSITORY, then GITHUB_REPOSITORY, then the `origin` remote URL
+# when it is a github.com address (https, ssh, or an ssh host alias such as
+# `github.com-work:`). When none of these gives a name, the repository is
+# unknown and no exception applies.
 #
 # The reusable workflow sets none of the three STYLE_GATE_CANONICAL_* hooks: in
 # CI a lock's commit is always checked against the real default branch.
 #
 # Dependencies: bash (3.2 or later), git, grep, sed, awk, curl, and sha256sum
 # or shasum. The awk programs use no interval expressions, so they run under
-# mawk, gawk and BSD awk alike.
+# mawk, gawk and BSD awk alike. Everything runs with LC_ALL=C.
 
 set -euo pipefail
+
+# Every tool here reads bytes, not characters. In a UTF-8 locale BSD awk stops
+# with `towc: multibyte conversion failure` when a match ends beside a
+# multibyte character (an en dash before `#144`), and BSD sed stops on a byte
+# sequence that is not valid UTF-8. Nothing below depends on the locale: the
+# patterns are ASCII, and other bytes are copied through as they are.
+export LC_ALL=C
 
 readonly CANONICAL_REPO="modeled-information-format/.github"
 readonly CANONICAL_PATH="brand/mif-brand.css"
 readonly ALL_RULES="brand-css-copy hex-color banned-word adr-location docs-folders required-files"
+
+# Stated exceptions (STYLE-GUIDE.md). One per line: rule id, repository, path
+# prefix. In that repository, that rule does not read the files under that
+# prefix. The list lives here, in the canonical repository, and nowhere else:
+# no file in the repository being checked can add to it.
+#
+#   mif-rs keeps docs/references/errors/: it is the published address of its
+#   RFC 9457 problem types, live and compiled into released binaries.
+readonly EXCEPTIONS="docs-folders modeled-information-format/mif-rs docs/references/errors/"
 
 usage() {
   sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -140,8 +169,14 @@ trap 'rm -rf "${tmp}"' EXIT
 # Every check reads this list and nothing else: the tracked files, one per line,
 # relative to the folder the gate is run in.
 git -c core.quotePath=false ls-files >"${tmp}/files"
+# The tracked entries that are symbolic links (index mode 120000). The gate
+# never opens one of these by its name: see resolve_tracked_link.
+git -c core.quotePath=false ls-files -s |
+  awk -F'\t' '{ split($1, m, " "); if (m[1] == "120000") print $2 }' >"${tmp}/links"
 findings="${tmp}/findings"
 : >"${findings}"
+: >"${tmp}/file-link-errors"
+: >"${tmp}/file-link-reported"
 
 # ---- helpers -----------------------------------------------------------------
 
@@ -167,6 +202,153 @@ sha256_of() {
   fi
 }
 
+is_link() {
+  grep -Fxq -- "$1" "${tmp}/links"
+}
+
+# normalize_path: read a path on stdin and print it with `.`, `..` and empty
+# parts worked out, by its text alone. Prints `//outside` when it climbs above
+# the folder the gate is run in.
+normalize_path() {
+  awk -F/ '
+    {
+      n = 0
+      for (i = 1; i <= NF; i++) {
+        if ($i == "" || $i == ".") continue
+        if ($i == "..") { if (n == 0) { print "//outside"; exit } n--; continue }
+        part[++n] = $i
+      }
+      out = ""
+      for (i = 1; i <= n; i++) out = out (i > 1 ? "/" : "") part[i]
+      print out
+    }'
+}
+
+# link_text <tracked link>: the text of the link, read from the index. The
+# path is relative to the folder the gate is run in (`:./`), as the file list
+# is.
+link_text() {
+  git cat-file blob ":./$1" 2>/dev/null
+}
+
+# resolve_link_path <path>: a tracked symbolic link is never opened by its
+# name, because the operating system would follow it wherever it leads, out of
+# the repository included. Where it leads is worked out here from the link
+# text in the index, link after link, by text alone. Sets:
+#
+#   link_path    the path inside the repository that the path leads to, with
+#                no link left in it; or nothing
+#   link_error   why the link is refused, when link_path is empty
+#
+# Refused: a target that is absolute, climbs out of the repository, is the
+# repository root, or runs through more than 16 links (a loop).
+resolve_link_path() {
+  local path="$1" hops=0 prefix rest text next
+  link_path=""
+  link_error=""
+  while :; do
+    # The shortest leading part of the path that is itself a tracked link.
+    prefix=""
+    rest="${path}"
+    next=""
+    while :; do
+      next="${next:+${next}/}${rest%%/*}"
+      if is_link "${next}"; then prefix="${next}"; fi
+      case "${rest}" in
+        */*) rest="${rest#*/}" ;;
+        *) rest=""; break ;;
+      esac
+      [ -z "${prefix}" ] || break
+    done
+    if [ -z "${prefix}" ]; then
+      link_path="${path}"
+      return 0
+    fi
+    hops=$((hops + 1))
+    if [ "${hops}" -gt 16 ]; then
+      link_error="runs through more than 16 links (a loop); point it at the file or folder itself"
+      return 0
+    fi
+    if ! text="$(link_text "${prefix}")" || [ -z "${text}" ]; then
+      link_error="cannot be read from the index (at ${prefix})"
+      return 0
+    fi
+    case "${text}" in
+      /*)
+        link_error="points outside the repository (to the absolute path ${text}); the gate does not open it"
+        return 0
+        ;;
+    esac
+    next="$(printf '%s/%s/%s\n' "$(dirname "${prefix}")" "${text}" "${rest}" | normalize_path)"
+    if [ "${next}" = "//outside" ]; then
+      link_error="points outside the repository (to ${text}); the gate does not open it"
+      return 0
+    fi
+    if [ -z "${next}" ]; then
+      link_error="points at the repository root (${text}), not at a file or a folder of pages"
+      return 0
+    fi
+    path="${next}"
+  done
+}
+
+# has_tracked_files <folder>: does the folder hold a tracked file?
+has_tracked_files() {
+  awk -v root="$1/" 'index($0, root) == 1 { found = 1; exit } END { exit !found }' "${tmp}/files"
+}
+
+# resolve_tracked_link <path>: for a tracked file that is a link. Sets
+# link_target to the tracked regular file it leads to, or link_error.
+resolve_tracked_link() {
+  link_target=""
+  resolve_link_path "$1"
+  [ -n "${link_path}" ] || return 0
+  if is_tracked "${link_path}"; then
+    link_target="${link_path}"
+  else
+    link_error="leads to ${link_path}, which is not a tracked file of this repository"
+  fi
+}
+
+# real_file <rule-id> <tracked path>: set `real` to the path to open for a
+# tracked file: the path itself, or for a link the tracked file it leads to.
+# Returns 1, after reporting it once per run, when a link is refused.
+real_file() {
+  real="$2"
+  is_link "$2" || return 0
+  resolve_tracked_link "$2"
+  if [ -n "${link_target}" ]; then
+    real="${link_target}"
+    return 0
+  fi
+  real=""
+  if ! grep -Fxq -- "$2" "${tmp}/file-link-reported"; then
+    printf '%s\n' "$2" >>"${tmp}/file-link-reported"
+    fail "$2" 1 "$1" "the link $2 ${link_error}"
+  fi
+  return 1
+}
+
+# readable <rule-id> <name>: read a list of tracked files on stdin and write
+# ${tmp}/<name>-found: the files awk may open, one per line. A regular file
+# stands as it is. A file that is a link is replaced by the tracked file it
+# leads to, so nothing is opened through a link and a finding names the file
+# that holds the text. A link that is refused is reported and left out. The
+# caller filters and de-duplicates the list (two links may lead to one file).
+readable() {
+  local rule="$1" name="$2" f
+  : >"${tmp}/${name}-found"
+  while IFS= read -r f; do
+    [ -n "${f}" ] || continue
+    if is_link "${f}"; then
+      real_file "${rule}" "${f}" || continue
+      f="${real}"
+    fi
+    # Tracked as a regular file: opened only if the work tree agrees.
+    if [ -f "${f}" ] && [ ! -L "${f}" ]; then printf '%s\n' "${f}" >>"${tmp}/${name}-found"; fi
+  done
+}
+
 # Run an awk program over a list of files (one per line), in batches.
 # awk_over <list> <awk args...>
 awk_over() {
@@ -176,14 +358,6 @@ awk_over() {
   # Prefix ./ so that a file name holding `=` is not read as an assignment.
   sed 's|^|./|' "${list}" | tr '\n' '\0' | xargs -0 awk "$@" >>"${findings}" ||
     die "awk failed while scanning files"
-}
-
-# Keep only the files that still exist in the work tree.
-existing() {
-  local f
-  while IFS= read -r f; do
-    if [ -f "${f}" ]; then printf '%s\n' "${f}"; fi
-  done
 }
 
 # ---- 1. brand-css-copy -------------------------------------------------------
@@ -308,7 +482,7 @@ fetch_canonical() {
 }
 
 check_brand_css_copy() {
-  local rule="brand-css-copy" copy lock source path commit sha actual canon ok reach
+  local rule="brand-css-copy" copy lock copy_name lock_name source path commit sha actual canon ok reach
   default_branch=""
 
   # The canonical repository holds the file itself, not a copy of it.
@@ -320,10 +494,21 @@ check_brand_css_copy() {
 
   for copy in src/styles/mif-brand.css site/src/styles/mif-brand.css; do
     is_tracked "${copy}" || continue
+    # A copy or a lock that is a link is read from the tracked file it leads
+    # to; findings still name the link.
+    copy_name="${copy}"
+    lock_name="${copy}.lock"
+    real_file "${rule}" "${copy_name}" || continue
+    copy="${real}"
     [ -f "${copy}" ] || continue
-    lock="${copy}.lock"
-    if ! is_tracked "${lock}" || [ ! -f "${lock}" ]; then
-      fail "${copy}" 1 "${rule}" "no lock file: add ${lock} recording the commit and sha256 this copy was taken from"
+    if ! is_tracked "${lock_name}"; then
+      fail "${copy_name}" 1 "${rule}" "no lock file: add ${lock_name} recording the commit and sha256 this copy was taken from"
+      continue
+    fi
+    real_file "${rule}" "${lock_name}" || continue
+    lock="${real}"
+    if [ ! -f "${lock}" ]; then
+      fail "${copy_name}" 1 "${rule}" "no lock file: add ${lock_name} recording the commit and sha256 this copy was taken from"
       continue
     fi
 
@@ -333,26 +518,26 @@ check_brand_css_copy() {
     commit="$(json_string commit "${lock}")"
     sha="$(json_string sha256 "${lock}")"
     if [ "${source}" != "${CANONICAL_REPO}" ]; then
-      fail "${lock}" "$(line_of source "${lock}")" "${rule}" "malformed lock: \"source\" must be \"${CANONICAL_REPO}\""
+      fail "${lock_name}" "$(line_of source "${lock}")" "${rule}" "malformed lock: \"source\" must be \"${CANONICAL_REPO}\""
       ok=0
     fi
     if [ "${path}" != "${CANONICAL_PATH}" ]; then
-      fail "${lock}" "$(line_of path "${lock}")" "${rule}" "malformed lock: \"path\" must be \"${CANONICAL_PATH}\""
+      fail "${lock_name}" "$(line_of path "${lock}")" "${rule}" "malformed lock: \"path\" must be \"${CANONICAL_PATH}\""
       ok=0
     fi
     if ! printf '%s' "${commit}" | grep -Eq '^[0-9a-f]{40}$'; then
-      fail "${lock}" "$(line_of commit "${lock}")" "${rule}" "malformed lock: \"commit\" must be a 40-character commit sha"
+      fail "${lock_name}" "$(line_of commit "${lock}")" "${rule}" "malformed lock: \"commit\" must be a 40-character commit sha"
       ok=0
     fi
     if ! printf '%s' "${sha}" | grep -Eq '^[0-9a-f]{64}$'; then
-      fail "${lock}" "$(line_of sha256 "${lock}")" "${rule}" "malformed lock: \"sha256\" must be 64 hex digits"
+      fail "${lock_name}" "$(line_of sha256 "${lock}")" "${rule}" "malformed lock: \"sha256\" must be 64 hex digits"
       ok=0
     fi
     [ "${ok}" -eq 1 ] || continue
 
     actual="$(sha256_of "${copy}")"
     if [ "${actual}" != "${sha}" ]; then
-      fail "${copy}" 1 "${rule}" "the copy's sha256 ${actual} differs from the lock's ${sha}: the copy was edited, or the lock is stale"
+      fail "${copy_name}" 1 "${rule}" "the copy's sha256 ${actual} differs from the lock's ${sha}: the copy was edited, or the lock is stale"
     fi
 
     # Trust the commit only if it is on the canonical default branch.
@@ -363,11 +548,11 @@ check_brand_css_copy() {
     case "${reach}" in
       yes\ *) ;;
       no\ *)
-        fail "${lock}" "$(line_of commit "${lock}")" "${rule}" "commit ${commit} is not on the default branch (${reach#no }) of ${CANONICAL_REPO}: it belongs to an unmerged branch or a fork. A lock must record a commit that has been merged there"
+        fail "${lock_name}" "$(line_of commit "${lock}")" "${rule}" "commit ${commit} is not on the default branch (${reach#no }) of ${CANONICAL_REPO}: it belongs to an unmerged branch or a fork. A lock must record a commit that has been merged there"
         continue
         ;;
       *)
-        fail "${lock}" "$(line_of commit "${lock}")" "${rule}" "cannot verify that commit ${commit} is on the default branch of ${CANONICAL_REPO}: ${reach#unknown }"
+        fail "${lock_name}" "$(line_of commit "${lock}")" "${rule}" "cannot verify that commit ${commit} is on the default branch of ${CANONICAL_REPO}: ${reach#unknown }"
         continue
         ;;
     esac
@@ -376,14 +561,202 @@ check_brand_css_copy() {
     if [ ! -f "${canon}" ]; then
       if ! fetch_canonical "${commit}" "${canon}"; then
         rm -f "${canon}"
-        fail "${lock}" "$(line_of commit "${lock}")" "${rule}" "cannot read ${CANONICAL_PATH} from ${CANONICAL_REPO} at commit ${commit}"
+        fail "${lock_name}" "$(line_of commit "${lock}")" "${rule}" "cannot read ${CANONICAL_PATH} from ${CANONICAL_REPO} at commit ${commit}"
         continue
       fi
     fi
     if ! cmp -s "${copy}" "${canon}"; then
-      fail "${copy}" 1 "${rule}" "the copy differs from ${CANONICAL_PATH} in ${CANONICAL_REPO} at commit ${commit}"
+      fail "${copy_name}" 1 "${rule}" "the copy differs from ${CANONICAL_PATH} in ${CANONICAL_REPO} at commit ${commit}"
     fi
   done
+}
+
+# ---- which repository, and its stated exceptions -----------------------------
+
+# repository_name: owner/name of the repository being checked, or nothing.
+repository_name() {
+  local url host rest
+  if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    # In CI only the runner's own word counts; the test hook is not read.
+    printf '%s' "${GITHUB_REPOSITORY:-}"
+    return 0
+  fi
+  if [ -n "${STYLE_GATE_REPOSITORY:-}" ]; then
+    printf '%s' "${STYLE_GATE_REPOSITORY}"
+    return 0
+  fi
+  if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+    printf '%s' "${GITHUB_REPOSITORY}"
+    return 0
+  fi
+  url="$(git config --get remote.origin.url 2>/dev/null || true)"
+  url="${url%/}"
+  url="${url%.git}"
+  case "${url}" in
+    https://*/*/*) rest="${url#https://}"; host="${rest%%/*}"; rest="${rest#*/}" ;;
+    ssh://*/*/*) rest="${url#ssh://}"; host="${rest%%/*}"; rest="${rest#*/}" ;;
+    *://*) return 0 ;;
+    *:*/*) host="${url%%:*}"; rest="${url#*:}" ;;
+    *) return 0 ;;
+  esac
+  host="${host##*@}"
+  host="${host%%:*}"
+  # github.com itself, or an ssh host alias of the form github.com-<name>.
+  # Not github.com.example.org, and no other host.
+  printf '%s' "${host}" | grep -Eq '^github\.com(-[A-Za-z0-9_-]+)?$' || return 0
+  # Exactly owner/name.
+  printf '%s' "${rest}" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || return 0
+  printf '%s' "${rest}"
+}
+
+# without_exceptions <rule-id>: copy the file list from stdin to stdout, less
+# the files a stated exception covers for this rule in this repository.
+without_exceptions() {
+  local rule="$1" repo e_rule e_repo e_prefix list="${tmp}/excepted-$1"
+  cat >"${list}"
+  repo="$(repository_name)"
+  if [ -n "${repo}" ]; then
+    while read -r e_rule e_repo e_prefix; do
+      [ "${e_rule}" = "${rule}" ] && [ "${e_repo}" = "${repo}" ] || continue
+      awk -v prefix="${e_prefix}" 'index($0, prefix) != 1' "${list}" >"${list}.next"
+      mv "${list}.next" "${list}"
+    done <<EOF
+${EXCEPTIONS}
+EOF
+  fi
+  cat "${list}"
+}
+
+# ---- site content behind a link ----------------------------------------------
+
+# Several sites keep their pages in docs/ and track `src/content/docs` (or
+# `site/src/content/docs`) as a symbolic link to it. git lists such a link as
+# one entry, so the pages are not under src/ in the file list. This resolves
+# each tracked link, inside the repository only, to the folder it names:
+#
+#   ${tmp}/content-roots     one resolved folder per line
+#   ${tmp}/link-errors       `<link><TAB><message>` for a link that is refused
+#
+# A site may also track folder links inside its content folder, at any depth,
+# such as `site/src/content/docs/adr -> ../../../../docs/adr`. Each of those
+# is resolved the same way, and so are the links inside the folders they lead
+# to:
+#
+#   ${tmp}/content-folders   one resolved folder per line
+#
+# The difference: a content root is a docs root for the docs-folders rule; a
+# content folder is only read for its files. A link inside the content folder
+# that leads to a tracked file is left to `readable`.
+#
+# A link is refused when its target is absolute, climbs out of the repository,
+# is the repository root, passes through another tracked link, or holds no
+# tracked file. The target is read from the index, not the work tree, and is
+# resolved by its text alone: nothing outside the repository is ever opened.
+resolve_content_links() {
+  local link target resolved prefix bad tab folder
+  [ ! -f "${tmp}/content-roots" ] || return 0
+  tab="$(printf '\t')"
+  : >"${tmp}/content-roots"
+  : >"${tmp}/link-errors"
+  for link in src/content/docs site/src/content/docs; do
+    is_link "${link}" || continue
+    # `:./`: relative to the folder the gate is run in, as the file list is.
+    target="$(link_text "${link}")" || die "cannot read the link ${link} from the index"
+    case "${target}" in
+      /*)
+        printf '%s%sthe link %s points outside the repository (to the absolute path %s); site content must be tracked in this repository\n' \
+          "${link}" "${tab}" "${link}" "${target}" >>"${tmp}/link-errors"
+        continue
+        ;;
+    esac
+    resolved="$(printf '%s/%s\n' "$(dirname "${link}")" "${target}" | normalize_path)"
+    if [ "${resolved}" = "//outside" ]; then
+      printf '%s%sthe link %s points outside the repository (to %s); site content must be tracked in this repository\n' \
+        "${link}" "${tab}" "${link}" "${target}" >>"${tmp}/link-errors"
+      continue
+    fi
+    if [ -z "${resolved}" ]; then
+      printf '%s%sthe link %s points at the repository root (%s), not at a folder of pages\n' \
+        "${link}" "${tab}" "${link}" "${target}" >>"${tmp}/link-errors"
+      continue
+    fi
+    # The folder, or a folder above it, is itself a link: where that leads is
+    # not followed.
+    bad=""
+    prefix="${resolved}"
+    while :; do
+      if is_link "${prefix}"; then bad="${prefix}"; fi
+      case "${prefix}" in
+        */*) prefix="${prefix%/*}" ;;
+        *) break ;;
+      esac
+    done
+    if [ -n "${bad}" ]; then
+      printf '%s%sthe link %s points through another link (%s); point it at the folder that holds the pages\n' \
+        "${link}" "${tab}" "${link}" "${bad}" >>"${tmp}/link-errors"
+      continue
+    fi
+    if ! awk -v root="${resolved}/" 'index($0, root) == 1 { found = 1; exit } END { exit !found }' "${tmp}/files"; then
+      printf '%s%sthe link %s points at %s, which holds no tracked file\n' \
+        "${link}" "${tab}" "${link}" "${resolved}" >>"${tmp}/link-errors"
+      continue
+    fi
+    printf '%s\n' "${resolved}" >>"${tmp}/content-roots"
+  done
+
+  # The folder links inside the content folder. Each folder is searched once,
+  # so links that lead back to a folder already searched end the walk.
+  : >"${tmp}/content-folders"
+  : >"${tmp}/content-searched"
+  { printf '%s\n' src/content/docs site/src/content/docs; cat "${tmp}/content-roots"; } >"${tmp}/content-queue"
+  while [ -s "${tmp}/content-queue" ]; do
+    folder="$(head -n 1 "${tmp}/content-queue")"
+    sed '1d' "${tmp}/content-queue" >"${tmp}/content-queue.next"
+    mv "${tmp}/content-queue.next" "${tmp}/content-queue"
+    if grep -Fxq -- "${folder}" "${tmp}/content-searched"; then continue; fi
+    printf '%s\n' "${folder}" >>"${tmp}/content-searched"
+    awk -v root="${folder}/" 'index($0, root) == 1' "${tmp}/links" >"${tmp}/content-inner"
+    while IFS= read -r link; do
+      [ -n "${link}" ] || continue
+      resolve_link_path "${link}"
+      if [ -z "${link_path}" ]; then
+        printf '%s%sthe link %s %s\n' "${link}" "${tab}" "${link}" "${link_error}" >>"${tmp}/link-errors"
+      elif is_tracked "${link_path}"; then
+        : # a link to a file: read by the rule that lists it
+      elif has_tracked_files "${link_path}"; then
+        printf '%s\n' "${link_path}" >>"${tmp}/content-folders"
+        printf '%s\n' "${link_path}" >>"${tmp}/content-queue"
+      else
+        printf '%s%sthe link %s leads to %s, which is not a tracked file or folder of this repository\n' \
+          "${link}" "${tab}" "${link}" "${link_path}" >>"${tmp}/link-errors"
+      fi
+    done <"${tmp}/content-inner"
+  done
+}
+
+# report_link_errors <rule-id>: report the refused links, once per run, under
+# the first rule that needs them.
+report_link_errors() {
+  local link message
+  [ ! -f "${tmp}/link-errors-reported" ] || return 0
+  : >"${tmp}/link-errors-reported"
+  while IFS="$(printf '\t')" read -r link message; do
+    [ -n "${link}" ] || continue
+    # One error per link, also when a rule lists the link as a file later.
+    if grep -Fxq -- "${link}" "${tmp}/file-link-reported"; then continue; fi
+    printf '%s\n' "${link}" >>"${tmp}/file-link-reported"
+    fail "${link}" 1 "$1" "${message}"
+  done <"${tmp}/link-errors"
+}
+
+# linked_files: the tracked files under the resolved folders, one per line. A
+# file reached by two routes is listed under its one real path.
+linked_files() {
+  local root
+  while IFS= read -r root; do
+    [ -n "${root}" ] || continue
+    awk -v root="${root}/" 'index($0, root) == 1' "${tmp}/files"
+  done < <(cat "${tmp}/content-roots" "${tmp}/content-folders")
 }
 
 # ---- 2. hex-color ------------------------------------------------------------
@@ -407,7 +780,8 @@ write_hex_awk() {
 # reference looks like. Outside css it is a color only where a color is
 # plainly meant: in quotes, in a style attribute, after `=`, after a CSS
 # property name such as `color:`, or after a CSS value such as `1px solid`.
-# 6 and 8 digits are always a color.
+# 6 and 8 decimal digits are a color too, except right after a word that names
+# a tracker item (`Discussion #151372`): tracker numbers reach six digits.
 function esc(s) {
   gsub(/%/, "%25", s); gsub(/,/, "%2C", s); gsub(/:/, "%3A", s)
   return s
@@ -428,6 +802,52 @@ function inside(s, carry, opener, closer,    o, c) {
   o = lastidx(s, opener); c = lastidx(s, closer)
   if (o == 0 && c == 0) return carry
   return (o > c) ? 1 : 0
+}
+# Is the text between `before` and `after` inside a Markdown code span that
+# opens and closes on this line? A span opens with a run of backticks and
+# closes with a run of the same length; a run with no partner is plain text.
+function incodespan(before, after,    i, n, k, open, rest) {
+  n = length(before); open = 0; i = 1
+  while (i <= n) {
+    if (substr(before, i, 1) != "`") { i++; continue }
+    k = runlen(substr(before, i), "`")
+    if (open == 0) open = k
+    else if (open == k) open = 0
+    i += k
+  }
+  if (open == 0) return 0
+  rest = after; n = length(rest); i = 1
+  while (i <= n) {
+    if (substr(rest, i, 1) != "`") { i++; continue }
+    k = runlen(substr(rest, i), "`")
+    if (k == open) return 1
+    i += k
+  }
+  return 0
+}
+# MDX: does `before` end inside a backtick pair that was opened inside a JSX
+# expression, `{` ... `}`, of this line? That is a JavaScript template literal
+# (color={`#34d3e8`}), not a Markdown code span. A brace inside a code span,
+# `{ color: #34d3e8 }`, opens nothing, and neither does an escaped one, \{.
+function jsxliteral(before,    i, n, ch, k, open, depth, at) {
+  n = length(before); open = 0; depth = 0; at = 0; i = 1
+  while (i <= n) {
+    ch = substr(before, i, 1)
+    if (ch == "`") {
+      k = runlen(substr(before, i), "`")
+      if (open == 0) { open = k; at = depth }
+      else if (open == k) open = 0
+      i += k
+      continue
+    }
+    if (open == 0) {
+      if (ch == "\\" && substr(before, i + 1, 1) ~ /[{}]/) { i += 2; continue }
+      if (ch == "{") depth++
+      else if (ch == "}" && depth > 0) depth--
+    }
+    i++
+  }
+  return (open > 0 && at > 0)
 }
 # Where script text s ends: "code", "str" (in a string literal) or "comment".
 # block says whether s starts inside a block comment; jsend says whether it
@@ -461,6 +881,7 @@ FNR == 1 {
   fname = FILENAME; sub(/^\.\//, "", fname)
   ext = fname; sub(/.*\./, "", ext); ext = tolower(ext)
   md = (ext == "md" || ext == "mdx")
+  mdx = (ext == "mdx")
   js = (ext == "ts" || ext == "tsx" || ext == "js" || ext == "jsx" || ext == "mjs")
   css = (ext == "css")
   astro = (ext == "astro")
@@ -516,6 +937,17 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
     # Reference to an element by id: url(#abc), url("#abc").
     if (lb ~ /url\([ \t]*["']?$/) continue
 
+    if (js || frontmatter) where = "js"
+    else if (css || inside(lb, instyle, "<style", "</style")) where = "css"
+    else if (inside(lb, inscript, "<script", "</script")) where = "js"
+    else where = "markup"
+
+    # Markdown prose: a value inside an inline code span, `#34d3e8`, is shown
+    # as data, not used as a color. A style attribute is never a code span,
+    # and neither is a template literal inside a JSX expression of an MDX line.
+    styleattr = (lb ~ /style[ \t]*=[ \t]*"[^"]*$/ || lb ~ /style[ \t]*=[ \t]*'[^']*$/)
+    if (md && where == "markup" && !styleattr && !(mdx && jsxliteral(before)) && incodespan(before, after)) continue
+
     quoted = (prev == "\"" || prev == "'" || prev == "`")
     if (quoted) {
       # A quoted fragment or selector, not a color: href="#abc",
@@ -528,14 +960,12 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
     # 3 or 4 decimal digits: an issue reference unless a color is plainly meant.
     refshape = (tok ~ /^#[0-9]+$/ && n <= 4)
     property = (lb ~ /(color|background|fill|stroke|border|outline|shadow|accent)[a-z-]*[ \t]*:[ \t]*$/)
-    styleattr = (lb ~ /style[ \t]*=[ \t]*"[^"]*$/ || lb ~ /style[ \t]*=[ \t]*'[^']*$/)
+    # A longer all-decimal token right after a word that names a tracker item:
+    # `Discussion #151372`, `fixes #100200`. Tracker numbers reach six digits.
+    longref = (tok ~ /^#[0-9]+$/ && n > 4 &&
+      lb ~ /(^|[^a-z])(issue|issues|discussion|discussions|pull request|pr|bug|ticket|fix|fixes|fixed|close|closes|closed|resolve|resolves|resolved|gh)[ \t]+$/)
     # After a CSS value: `1px solid #333`, `0 0 4px #000`.
     value = (lb ~ /(solid|dashed|dotted|double|inset|[0-9.]+(px|em|rem|%))[ \t]+$/)
-
-    if (js || frontmatter) where = "js"
-    else if (css || inside(lb, instyle, "<style", "</style")) where = "css"
-    else if (inside(lb, inscript, "<script", "</script")) where = "js"
-    else where = "markup"
 
     if (where == "css") {
       # In a comment: /* fixes #142 */, /* was #34d3e8 */.
@@ -563,7 +993,7 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
         if (st == "str") {
           # Inside a longer string: '1px solid #fff' is a color, 'see #123'
           # is not.
-          if (refshape && !property && !styleattr && !value) continue
+          if ((refshape || longref) && !property && !styleattr && !value) continue
         } else {
           # Outside a string a script has no colors: `#abc = 1;` and
           # `class A { #abc = 1; }` are private members. The exception is a
@@ -572,7 +1002,7 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
         }
       }
     } else {
-      if (!quoted && prev != "=" && !styleattr && refshape && !property && !value) continue
+      if (!quoted && prev != "=" && !styleattr && (refshape || longref) && !property && !value) continue
     }
 
     printf "::error file=%s,line=%d::hex-color: hard-coded hex color %s; use a CSS custom property from mif-brand.css\n", esc(fname), FNR, tok
@@ -594,12 +1024,22 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
 AWK
 }
 
-check_hex_color() {
-  grep -E '^(site/)?src/' "${tmp}/files" |
-    grep -Ei '\.(astro|css|md|mdx|ts|tsx|js|jsx|mjs|html)$' |
+# The files of a list that hex-color reads.
+hex_scope() {
+  grep -Ei '\.(astro|css|md|mdx|ts|tsx|js|jsx|mjs|html)$' |
     grep -Ev '(^|/)(dist|node_modules)/' |
-    grep -Ev '(^|/)(mif-brand\.css|tokens\.json)$' |
-    existing >"${tmp}/hex-files" || true
+    grep -Ev '(^|/)(mif-brand\.css|tokens\.json)$' || true
+}
+
+check_hex_color() {
+  resolve_content_links
+  report_link_errors hex-color
+  { grep -E '^(site/)?src/' "${tmp}/files" || true; linked_files; } | LC_ALL=C sort -u |
+    hex_scope >"${tmp}/hex-list"
+  readable hex-color hex <"${tmp}/hex-list"
+  # Again after links are resolved: a link may lead to a file that is out of
+  # scope, or to one that is already listed.
+  hex_scope <"${tmp}/hex-found" | LC_ALL=C sort -u >"${tmp}/hex-files"
   write_hex_awk
   awk_over "${tmp}/hex-files" -f "${tmp}/hex.awk"
 }
@@ -658,19 +1098,24 @@ FNR == 1 { fence = ""; flen = 0; fname = FILENAME; sub(/^\.\//, "", fname) }
 AWK
 }
 
-check_banned_word() {
-  [ -f "${banned_words}" ] || die "banned-word list not found: ${banned_words}"
-  grep -E '^(README\.md$|docs/|src/content/|site/src/content/)' "${tmp}/files" |
-    grep -Ei '\.(md|mdx)$' |
+# The files of a list that banned-word reads.
+banned_scope() {
+  grep -Ei '\.(md|mdx)$' |
     grep -Ev '^(\.github/skills|brand)/' |
     grep -Evi '(^|/)style-guide\.mdx?$' |
-    grep -Ev '(^|/)(dist|node_modules)/' |
-    existing >"${tmp}/banned-files" || true
-  [ -s "${tmp}/banned-files" ] || return 0
+    grep -Ev '(^|/)(dist|node_modules)/' || true
+}
+
+check_banned_word() {
+  [ -f "${banned_words}" ] || die "banned-word list not found: ${banned_words}"
+  resolve_content_links
+  report_link_errors banned-word
+  { grep -E '^(README\.md$|docs/|src/content/|site/src/content/)' "${tmp}/files" || true; linked_files; } |
+    LC_ALL=C sort -u | banned_scope >"${tmp}/banned-list"
+  readable banned-word banned <"${tmp}/banned-list"
+  banned_scope <"${tmp}/banned-found" | LC_ALL=C sort -u >"${tmp}/banned-files"
   write_banned_awk
-  sed 's|^|./|' "${tmp}/banned-files" | tr '\n' '\0' |
-    xargs -0 awk -v words="${banned_words}" -f "${tmp}/banned.awk" "${banned_words}" >>"${findings}" ||
-    die "awk failed while scanning files"
+  awk_over "${tmp}/banned-files" -v words="${banned_words}" -f "${tmp}/banned.awk" "${banned_words}"
 }
 
 # ---- 4. adr-location ---------------------------------------------------------
@@ -715,24 +1160,34 @@ check_adr_location() {
 # ---- 5. docs-folders ---------------------------------------------------------
 
 check_docs_folders() {
-  grep -Ev '(^|/)(node_modules|dist)/' "${tmp}/files" |
-    awk -F/ '
+  resolve_content_links
+  report_link_errors docs-folders
+  # The docs roots: the three fixed ones, and any folder a content link names.
+  { printf '%s\n' docs src/content/docs site/src/content/docs; cat "${tmp}/content-roots"; } |
+    LC_ALL=C sort -u >"${tmp}/docs-roots"
+  grep -Ev '(^|/)(node_modules|dist)/' "${tmp}/files" | without_exceptions docs-folders |
+    awk -F/ -v rootsfile="${tmp}/docs-roots" '
       function esc(s) { gsub(/%/, "%25", s); gsub(/,/, "%2C", s); gsub(/:/, "%3A", s); return s }
       BEGIN {
         wrong["tutorial"] = "tutorials"; wrong["how-tos"] = "how-to"; wrong["howto"] = "how-to"
         wrong["guides"] = "how-to"; wrong["concepts"] = "explanation"; wrong["explanations"] = "explanation"
+        wrong["references"] = "reference"
         right["tutorials"] = 1; right["how-to"] = 1; right["reference"] = 1; right["explanation"] = 1
+        while ((getline r < rootsfile) > 0) if (r != "") { roots[++nroots] = r; depth[nroots] = split(r, unused, "/") }
       }
       {
-        # The folder directly under a docs root, when the file is inside one.
-        if ($1 == "docs" && NF >= 3) { root = "docs"; child = $2 }
-        else if ($1 == "src" && $2 == "content" && $3 == "docs" && NF >= 5) { root = "src/content/docs"; child = $4 }
-        else if ($1 == "site" && $2 == "src" && $3 == "content" && $4 == "docs" && NF >= 6) { root = "site/src/content/docs"; child = $5 }
-        else next
-        dir = root "/" child
-        if (!(dir in first)) { first[dir] = $0; order[++n] = dir; name[dir] = child; real[dir] = 0 }
+        # The folder directly under a docs root, for every root the file is
+        # inside. Roots can nest: a content link may name a folder under docs/
+        # (docs/site), and then a file is judged under docs/site and under
+        # docs/ as well, so neither root hides a folder from the other.
         base = $NF
-        if (base != ".gitkeep" && base != ".keep" && base != ".gitignore") real[dir]++
+        for (k = 1; k <= nroots; k++) {
+          if (index($0, roots[k] "/") != 1 || NF < depth[k] + 2) continue
+          child = $(depth[k] + 1)
+          dir = roots[k] "/" child
+          if (!(dir in first)) { first[dir] = $0; order[++n] = dir; name[dir] = child; real[dir] = 0 }
+          if (base != ".gitkeep" && base != ".keep" && base != ".gitignore") real[dir]++
+        }
       }
       END {
         for (i = 1; i <= n; i++) {
