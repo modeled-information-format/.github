@@ -367,6 +367,13 @@ all four folders under these names.
 Exception: `MIF` keeps its existing documents flat in `docs/`, such as
 `docs/okf-conformance.md`. Its specification cites them by path.
 
+Exception: `mif-rs` keeps `docs/references/errors/`. That folder is the
+published address of its RFC 9457 problem types,
+`https://modeled-information-format.github.io/mif-rs/references/errors/<slug>/v1`,
+which is live and compiled into released binaries. The exception covers that
+folder in that repository only, and is defined in `brand/style-gate.sh` in
+this repository.
+
 Checked by: `style-gate` fails when a Diataxis folder has another name, such
 as `tutorial`, `guides` or `references`, or when one of the four holds no
 document. It reads `docs/` and a site's `src/content/docs/`. It does not check

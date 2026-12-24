@@ -45,6 +45,17 @@
 #                              that check the lock's commit and read the
 #                              canonical file. Without one they are anonymous.
 #   GITHUB_API_URL             the API root (default https://api.github.com)
+#   GITHUB_REPOSITORY          in CI, the repository being checked
+#                              (owner/name). It decides whether a stated
+#                              exception (see EXCEPTIONS below) applies.
+#   STYLE_GATE_REPOSITORY      for tests and local runs: the repository to
+#                              check as. Ignored when GITHUB_ACTIONS is `true`.
+#
+# Which repository is being checked: GITHUB_REPOSITORY in CI; otherwise
+# STYLE_GATE_REPOSITORY, then GITHUB_REPOSITORY, then the `origin` remote URL
+# when it is a github.com address (https, ssh, or an ssh host alias such as
+# `github.com-work:`). When none of these gives a name, the repository is
+# unknown and no exception applies.
 #
 # The reusable workflow sets none of the three STYLE_GATE_CANONICAL_* hooks: in
 # CI a lock's commit is always checked against the real default branch.
@@ -58,6 +69,15 @@ set -euo pipefail
 readonly CANONICAL_REPO="modeled-information-format/.github"
 readonly CANONICAL_PATH="brand/mif-brand.css"
 readonly ALL_RULES="brand-css-copy hex-color banned-word adr-location docs-folders required-files"
+
+# Stated exceptions (STYLE-GUIDE.md). One per line: rule id, repository, path
+# prefix. In that repository, that rule does not read the files under that
+# prefix. The list lives here, in the canonical repository, and nowhere else:
+# no file in the repository being checked can add to it.
+#
+#   mif-rs keeps docs/references/errors/: it is the published address of its
+#   RFC 9457 problem types, live and compiled into released binaries.
+readonly EXCEPTIONS="docs-folders modeled-information-format/mif-rs docs/references/errors/"
 
 usage() {
   sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -386,6 +406,62 @@ check_brand_css_copy() {
       fail "${copy}" 1 "${rule}" "the copy differs from ${CANONICAL_PATH} in ${CANONICAL_REPO} at commit ${commit}"
     fi
   done
+}
+
+# ---- which repository, and its stated exceptions -----------------------------
+
+# repository_name: owner/name of the repository being checked, or nothing.
+repository_name() {
+  local url host rest
+  if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    # In CI only the runner's own word counts; the test hook is not read.
+    printf '%s' "${GITHUB_REPOSITORY:-}"
+    return 0
+  fi
+  if [ -n "${STYLE_GATE_REPOSITORY:-}" ]; then
+    printf '%s' "${STYLE_GATE_REPOSITORY}"
+    return 0
+  fi
+  if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+    printf '%s' "${GITHUB_REPOSITORY}"
+    return 0
+  fi
+  url="$(git config --get remote.origin.url 2>/dev/null || true)"
+  url="${url%/}"
+  url="${url%.git}"
+  case "${url}" in
+    https://*/*/*) rest="${url#https://}"; host="${rest%%/*}"; rest="${rest#*/}" ;;
+    ssh://*/*/*) rest="${url#ssh://}"; host="${rest%%/*}"; rest="${rest#*/}" ;;
+    *://*) return 0 ;;
+    *:*/*) host="${url%%:*}"; rest="${url#*:}" ;;
+    *) return 0 ;;
+  esac
+  host="${host##*@}"
+  host="${host%%:*}"
+  # github.com itself, or an ssh host alias of the form github.com-<name>.
+  # Not github.com.example.org, and no other host.
+  printf '%s' "${host}" | grep -Eq '^github\.com(-[A-Za-z0-9_-]+)?$' || return 0
+  # Exactly owner/name.
+  printf '%s' "${rest}" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || return 0
+  printf '%s' "${rest}"
+}
+
+# without_exceptions <rule-id>: copy the file list from stdin to stdout, less
+# the files a stated exception covers for this rule in this repository.
+without_exceptions() {
+  local rule="$1" repo e_rule e_repo e_prefix list="${tmp}/excepted-$1"
+  cat >"${list}"
+  repo="$(repository_name)"
+  if [ -n "${repo}" ]; then
+    while read -r e_rule e_repo e_prefix; do
+      [ "${e_rule}" = "${rule}" ] && [ "${e_repo}" = "${repo}" ] || continue
+      awk -v prefix="${e_prefix}" 'index($0, prefix) != 1' "${list}" >"${list}.next"
+      mv "${list}.next" "${list}"
+    done <<EOF
+${EXCEPTIONS}
+EOF
+  fi
+  cat "${list}"
 }
 
 # ---- site content behind a link ----------------------------------------------
@@ -858,7 +934,7 @@ check_docs_folders() {
   # The docs roots: the three fixed ones, and any folder a content link names.
   { printf '%s\n' docs src/content/docs site/src/content/docs; cat "${tmp}/content-roots"; } |
     LC_ALL=C sort -u >"${tmp}/docs-roots"
-  grep -Ev '(^|/)(node_modules|dist)/' "${tmp}/files" |
+  grep -Ev '(^|/)(node_modules|dist)/' "${tmp}/files" | without_exceptions docs-folders |
     awk -F/ -v rootsfile="${tmp}/docs-roots" '
       function esc(s) { gsub(/%/, "%25", s); gsub(/,/, "%2C", s); gsub(/:/, "%3A", s); return s }
       BEGIN {

@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ADR-*.md`, so the `README.md` beside them is not read as a record.
 - **[Style gate]**: the docs-folders rule fails a folder named `references`.
   The Diataxis folder is `reference`.
+- **[Style gate]**: one stated exception to that rule: `mif-rs` keeps
+  `docs/references/errors/`, the published address of its RFC 9457 problem
+  types. It is defined in the gate, for that repository and that folder only;
+  the repository is known from `GITHUB_REPOSITORY` in CI and from the `origin`
+  remote in a local run.
 
 ### Added
 

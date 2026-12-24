@@ -7,6 +7,9 @@
 #   fail*/          the gate must exit 1 on it, and report exactly the
 #                   findings listed in the file fail*.expect beside it
 #   fail*.expect    one finding per line: `<file> <line>`
+#   <tree>.repository  (optional, beside a tree) the repository the tree is
+#                   checked as, `owner/name`: a stated exception applies to one
+#                   repository only. Without it the repository is unknown.
 #   setup.sh        (optional, inside a tree) run in the copied tree, then
 #                   removed; it makes build-output folders that are not stored
 #
@@ -79,7 +82,8 @@ run_gate() {
   if [ "${#gate_env[@]}" -eq 0 ]; then
     gate_env=("STYLE_GATE_CANONICAL_FILE=${canonical}")
   fi
-  env -u GITHUB_REPOSITORY -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_API_URL \
+  env -u GITHUB_REPOSITORY -u GITHUB_ACTIONS -u STYLE_GATE_REPOSITORY \
+    -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_API_URL \
     -u STYLE_GATE_CANONICAL_FILE -u STYLE_GATE_CANONICAL_GIT -u STYLE_GATE_CANONICAL_BRANCH \
     -u STYLE_GATE_BANNED_WORDS "${gate_env[@]}" \
     bash "${gate}" "$@" "${repo}" >"${work}/out" 2>&1 || code=$?
@@ -107,6 +111,9 @@ for rule_dir in "${fixtures}"/*/; do
     label="${rule}/${name}"
     repo="${work}/${rule}-${name}"
     prepare "${tree%/}" "${repo}"
+    if [ -f "${rule_dir}${name}.repository" ]; then
+      gate_env=("STYLE_GATE_CANONICAL_FILE=${canonical}" "STYLE_GATE_REPOSITORY=$(cat "${rule_dir}${name}.repository")")
+    fi
     run_gate "${repo}" --only "${rule}"
 
     case "${name}" in
@@ -349,6 +356,44 @@ gate_env=("PATH=${work}/bin:${PATH}" "FAKE_COMPARE=error" "FAKE_CANONICAL=${cano
 run_gate "${work}/site-merged" --only brand-css-copy
 expect_gate "GitHub API: a failed compare request fails the check, it does not pass it" 1 \
   "cannot verify that commit ${merged}"
+
+# --- a stated exception applies to one repository, known by its name -----------
+
+# The mif-rs tree again, this time named by its `origin` remote or by the
+# runner, not by the test hook.
+errors_tree="${fixtures}/docs-folders/pass-mif-rs-errors"
+n=0
+# named_run <label> <exit code> <origin url or ''> [NAME=value ...]
+named_run() {
+  local label="$1" want="$2" url="$3" repo
+  shift 3
+  n=$((n + 1))
+  repo="${work}/named-${n}"
+  prepare "${errors_tree}" "${repo}"
+  [ -z "${url}" ] || git -C "${repo}" remote add origin "${url}"
+  gate_env=("STYLE_GATE_CANONICAL_FILE=${canonical}" "$@")
+  run_gate "${repo}" --only docs-folders
+  if [ "${want}" -eq 0 ]; then
+    expect_gate "${label}" 0 ""
+  else
+    expect_gate "${label}" 1 "docs-folders: folder docs/references/ must be named reference"
+  fi
+}
+
+named_run "origin, https with .git: the exception applies" 0 "https://github.com/modeled-information-format/mif-rs.git"
+named_run "origin, https without .git: the exception applies" 0 "https://github.com/modeled-information-format/mif-rs"
+named_run "origin, ssh short form: the exception applies" 0 "git@github.com:modeled-information-format/mif-rs.git"
+named_run "origin, ssh host alias: the exception applies" 0 "git@github.com-zircote:modeled-information-format/mif-rs.git"
+named_run "origin, ssh URL form: the exception applies" 0 "ssh://git@github.com/modeled-information-format/mif-rs.git"
+named_run "GITHUB_REPOSITORY names mif-rs: the exception applies" 0 "" "GITHUB_REPOSITORY=modeled-information-format/mif-rs" "GITHUB_ACTIONS=true"
+named_run "no origin and no name: the repository is unknown, no exception" 1 ""
+named_run "origin is another owner's mif-rs: no exception" 1 "git@github.com:example-org/mif-rs.git"
+named_run "origin is another repository of the org: no exception" 1 "https://github.com/modeled-information-format/mif-release.git"
+named_run "origin is mif-rs on another host: no exception" 1 "https://example.org/modeled-information-format/mif-rs.git"
+named_run "origin host only starts with github.com: no exception" 1 "https://github.com.example.org/modeled-information-format/mif-rs.git"
+named_run "origin path has a third part: no exception" 1 "https://github.com/x/modeled-information-format/mif-rs.git"
+named_run "in CI the runner's name wins over origin" 1 "https://github.com/modeled-information-format/mif-rs.git" "GITHUB_REPOSITORY=example-org/fork" "GITHUB_ACTIONS=true"
+named_run "in CI the test hook is not read" 1 "" "GITHUB_REPOSITORY=example-org/fork" "GITHUB_ACTIONS=true" "STYLE_GATE_REPOSITORY=modeled-information-format/mif-rs"
 
 # --- the scripts inside brand-sync.yml ------------------------------------------
 
