@@ -69,8 +69,14 @@ Spec, schemas, and reference docs live at **<https://mif-spec.dev>**.
 
 - **[Subcog](https://github.com/zircote/subcog)** — an AI memory system that
   implements MIF. Maintained outside this org at `zircote/subcog`.
-- **[Mnemonic](https://github.com/modeled-information-format/mnemonic)** — a
-  Claude Code plugin that uses MIF ontologies for persistent project memory.
+- **[mnemonic](https://modeled-information-format.github.io/mnemonic/)** — a
+  memory store at MIF Level 3, delivered as a plugin for Claude Code. Each
+  memory is a Markdown file on the filesystem, versioned with git. Source:
+  [`modeled-information-format/mnemonic`](https://github.com/modeled-information-format/mnemonic).
+- **[MIF for Obsidian](https://modeled-information-format.github.io/obsidian-plugin/)** —
+  a plugin for Obsidian that validates MIF notes as you write, keeps their
+  typed relationships in step, and exports JSON-LD. Source:
+  [`modeled-information-format/obsidian-plugin`](https://github.com/modeled-information-format/obsidian-plugin).
 - **[Structured MADR](https://github.com/modeled-information-format/structured-madr)** —
   a validator and GitHub Action for Architectural Decision Records in the
   Structured MADR format, the documentation discipline MIF dogfoods.

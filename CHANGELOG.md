@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **[Style guide]**: the guide no longer names the opening tag of a style
+  element in a code span. The gate took that name for a real tag and read the
+  rest of the published style guide page as a style sheet, so the page failed
+  the hex-color rule on ``color={`#34D3E8`}``. The guide now says "a style
+  element", and its hex-color section states the rule for every docs page:
+  write such a tag in a fenced code block, or name the element in words. The
+  gate is not changed.
 - **[CI]**: the reusable `pin-check` workflow reads a reference folded onto
   the line after `uses: >-`, `uses: >`, `uses: |` or a bare `uses:`, and
   judges it as it judges one on the `uses:` line: a full 40-character commit
@@ -70,6 +77,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **[Landing page]**: cards for `mnemonic` and MIF for Obsidian, the two
+  sites published on 2026-12-24. The org profile lists both with their sites.
+- **[Style guide]**: rows for `mnemonic` and MIF for Obsidian in the "MIF
+  ecosystem" table. Every other site gains the two entries at its next
+  change or through a follow-up pull request.
 - **[Brand]**: the `mif-brand` skill at `brand/skill/`, moved in
   unchanged with its tokens (`references/tokens.json`), brand reference
   (`references/BRAND.md`) and logo, favicon and social preview assets.
@@ -105,8 +117,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **[Style guide]**: section 6 states the rule for links in a site's content
   folder. The section on checks says that a caller writes the gate reference
-  on the `uses:` line and records the commit callers pin. A new section says
-  how the style guide page is updated.
+  on the `uses:` line. A new section says how the style guide page is
+  updated.
+- **[Style guide]**: the section on checks says a caller pins the commit of
+  the merge that last changed the gate, and gives the command that finds it.
+  It no longer names a commit, which nothing kept true.
+- **[Docs]**: the task list ticks task 11 (`structured-madr`) and the merged
+  sub-tasks of tasks 12 (`obsidian-plugin`) and 13 (`mnemonic`). It adds the
+  open sub-tasks: converting the `obsidian-plugin` records to Structured
+  MADR, and the two new entries on every other site's sidebar. It adds task
+  23, a follow-up for the gate, with the known gaps in its hex-color and
+  banned-word rules.
 - **[Docs]**: `docs/README.md` and `docs/adr/README.md` link to pages that
   exist: the `MIF` records at `docs/adr/`, and the docs site's `how-to` and
   `explanation` sections. `docs/onboarding/RUNBOOK.md` no longer lists three

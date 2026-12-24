@@ -105,11 +105,19 @@ way, and the brand stylesheet check treats a linked copy or lock file so.
 
 In Markdown and MDX, a hex value in a fenced code block or in an inline code
 span (`` `#34D3E8` ``) is data and is not flagged, so a reference page can
-document colors. A hex value in a style attribute, a `<style>` block, an SVG
+document colors. A hex value in a `style` attribute, a style element, an SVG
 or HTML attribute, or bare prose is flagged. In MDX, a value in a template
 literal inside a JSX expression of the same line, such as
 ``color={`#34D3E8`}``, is flagged too: that is code the page runs, not a code
 span.
+
+Do not write the opening tag of a style element or of a script element in a
+code span on a docs page, or anywhere else outside a fenced code block. Put
+it in a fenced block, or name the element in words, as this page does. The
+check takes the tag's name for a real tag wherever it stands outside a fenced
+block. It then reads the lines that follow, up to the matching closing tag,
+as a style sheet or as a script. There a hex value in a code span is flagged,
+and a hex value in prose can be missed.
 
 ### Logo and favicon
 
@@ -251,14 +259,22 @@ out its own entry.
 | mif-docs | `https://modeled-information-format.github.io/mif-docs-plugin/` |
 | Ontology corpus | `https://modeled-information-format.github.io/ontologies/` |
 | Plugin marketplace | `https://modeled-information-format.github.io/claude-code-plugins/` |
+| mnemonic | `https://modeled-information-format.github.io/mnemonic/` |
+| MIF for Obsidian | `https://modeled-information-format.github.io/obsidian-plugin/` |
 | Structured MADR | `https://smadr.dev/` |
 | Specification (mif-spec.dev) | `https://mif-spec.dev/` |
 
-Labels are sentence case. Links end with a slash. A site may add an entry of
-its own after these, as `ontologies` does for the ontology registry. When a
-new site is published, it gains a row here and an entry on every site. A
-retired project has no row: `research-harness-template` is archived and is
-not listed.
+Labels are sentence case, except a project's own name, which is written as
+the project writes it. Links end with a slash. A site may add an entry of its
+own after these, as `ontologies` does for the ontology registry. A retired
+project has no row: `research-harness-template` is archived and is not
+listed.
+
+When a new site is published, it gains a row here, in the same pull request
+as its card on the org landing page. Every other site gains the entry at its
+next change, or through a follow-up pull request. Until then that site's
+group is short of the newest rows. The `mnemonic` and `MIF for Obsidian` rows
+were added on 2026-12-24.
 
 Inherited from: `mif-retrieval`, whose group is the fullest, and the same
 group on `doc-site`, `mif-rs`, `mif-release`, `mif-docs-plugin`, `ontologies`,
@@ -445,13 +461,21 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: modeled-information-format/.github/.github/workflows/reusable-style-gate.yml@52452d3710b417bb91ca963e2d193d1da136ade8
+    uses: modeled-information-format/.github/.github/workflows/reusable-style-gate.yml@<40-char sha>
 ```
 
 The commit a caller pins is the commit of the rules it runs: the gate script
-is taken from the same commit as the workflow. On 2026-12-24 every caller
-pins `52452d3710b417bb91ca963e2d193d1da136ade8`. A rule added to the gate
-after that commit, such as the check of link names in section 6, reaches a
+is taken from the same commit as the workflow. A caller pins the commit of
+the merge that last changed the gate. This guide does not name that commit,
+since nothing would keep the name true. To find it, in a clone of this
+repository:
+
+```bash
+git log -1 --format=%H origin/main -- brand/style-gate.sh \
+  brand/banned-words.txt .github/workflows/reusable-style-gate.yml
+```
+
+A rule added to the gate after the commit a caller pins reaches that
 repository when its caller is pinned to a later commit of this repository's
 default branch.
 

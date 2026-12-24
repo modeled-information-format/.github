@@ -2,7 +2,7 @@
 id: b4212413-f5b8-48c0-b157-014b4abc71a1
 type: procedural
 created: '2026-12-23T22:27:23Z'
-modified: '2026-12-24T11:59:32Z'
+modified: '2026-12-24T14:00:00Z'
 namespace: spec/kiro/tasks/org-style
 title: 'Tasks: Org-wide MIF style alignment'
 tags:
@@ -41,7 +41,8 @@ and merged before the next milestone starts. Tasks 3 to 21 are each done by one
 agent working in one repository.
 
 A ticked task is merged on the default branch of its repository. The ticks
-were last checked against each default branch on 2026-12-24.
+were last checked against each default branch on 2026-12-24. Sub-tasks 12.4
+and 13.4 are done by the pull request that ticks them.
 
 Every repository task starts and ends with the same steps, written once here:
 
@@ -162,12 +163,12 @@ Each task in this milestone has the same sub-tasks:
 
 ## M4: structured-madr
 
-- [ ] 11. `structured-madr`
-  - [ ] 11.1 Replace `mif-brand.css` with the canonical copy and record its
+- [x] 11. `structured-madr`
+  - [x] 11.1 Replace `mif-brand.css` with the canonical copy and record its
         commit; keep the Structured MADR title, domain and logo
-  - [ ] 11.2 Check the "MIF ecosystem" sidebar group and add the hero links
-  - [ ] 11.3 Move to the pinned versions and rebuild the committed `dist/`
-  - [ ] 11.4 Required files, lint configuration, `style-gate`; rename
+  - [x] 11.2 Check the "MIF ecosystem" sidebar group and add the hero links
+  - [x] 11.3 Move to the pinned versions and rebuild the committed `dist/`
+  - [x] 11.4 Required files, lint configuration, `style-gate`; rename
         `docs/decisions` to `docs/adr` and the site's `guides` to `how-to`
   - _Requirements: 1.3, 1.4, 1.5, 1.6, 2.2, 3.1, 3.2, 3.3, 4.1, 4.4, 5.1, 5.2,
     5.3, 6.1, 7.4_
@@ -179,17 +180,29 @@ folder, with the canonical stylesheet, logo, ecosystem links and a Pages deploy
 workflow whose actions are pinned to commit SHAs.
 
 - [ ] 12. `obsidian-plugin`
-  - [ ] 12.1 Add the site; set the repository homepage to the new site
-  - [ ] 12.2 Required files, lint configuration, `style-gate`; rename the
+  - [x] 12.1 Add the site; set the repository homepage to the new site
+  - [x] 12.2 Required files, lint configuration, `style-gate`; rename the
         decision records to `ADR-NNN` and `tutorial` to `tutorials`
+  - [ ] 12.3 Convert the two records in `docs/adr` to Structured MADR. They
+        were renamed in 12.2 and still carry their earlier frontmatter, so
+        requirement 5.2 is not met yet
+  - [x] 12.4 In `.github`: add the "MIF for Obsidian" card to the org landing
+        page and its row to the ecosystem table in `STYLE-GUIDE.md`
+  - [ ] 12.5 Add the "MIF for Obsidian" entry to the "MIF ecosystem" group of
+        every other site, at each site's next change or in a follow-up pull
+        request
   - _Requirements: 1.3 to 1.6, 2.1 to 2.3, 3.1 to 3.4, 4.1, 4.4, 5.1 to 5.3,
     6.1, 7.4_
 
 - [ ] 13. `mnemonic`
-  - [ ] 13.1 Arrange `docs/` in Diataxis folders, then add the site
-  - [ ] 13.2 Move `docs/adrs` to `docs/adr`, rename the records to `ADR-NNN`
+  - [x] 13.1 Arrange `docs/` in Diataxis folders, then add the site
+  - [x] 13.2 Move `docs/adrs` to `docs/adr`, rename the records to `ADR-NNN`
         and convert them to Structured MADR
-  - [ ] 13.3 Required files, lint configuration, `style-gate`
+  - [x] 13.3 Required files, lint configuration, `style-gate`
+  - [x] 13.4 In `.github`: add the "mnemonic" card to the org landing page
+        and its row to the ecosystem table in `STYLE-GUIDE.md`
+  - [ ] 13.5 Add the "mnemonic" entry to the "MIF ecosystem" group of every
+        other site, at each site's next change or in a follow-up pull request
   - _Requirements: as task 12_
 
 ## M6: repositories without a site
@@ -264,6 +277,21 @@ The open question on docs folders for `research-harness-console` and
   - [ ] 22.3 Confirm all 20 default branches pass it
   - [ ] 22.4 Remove every worktree and branch this plan created
   - _Requirements: 7.4, 7.6, 9.3_
+
+## Follow-up: the gate
+
+- [ ] 23. Gate: a style or script tag named in a code span opens style mode;
+      fix with a differential test against the current gate
+  - [ ] 23.1 A closing fence line that ends with a carriage return (CRLF) is
+        not read as closing the fence
+  - [ ] 23.2 A fence that opens on a list-marker line is not read as a fence
+  - [ ] 23.3 A self-closed tag whose name starts with `style` or `script`,
+        such as a `StyleSwatch` component or a script element with a `src`,
+        opens style or script mode
+  - [ ] 23.4 The banned-word rule shares the two fence faults, 23.1 and 23.2
+  - [ ] 23.5 The frontmatter of an `.astro` file with CRLF line endings is
+        not read as frontmatter
+  - _Requirements: 7.2_
 
 Requirements 9.1, 9.3 and 9.4 apply to every task above through the shared
 Audit, Gate, PR, Preview and Merge steps.
