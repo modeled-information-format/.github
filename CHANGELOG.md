@@ -115,6 +115,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **[App manifest]**: `auth/apps.json` lists two more workflows. The org Pages
+  repo's `deploy.yml` uses the `ci` app to verify ontology release
+  attestations when it builds the specification into the org site, and the
+  `MIF` repo's `notify-org-site.yml` uses the `pages` app to ask the org site
+  to rebuild after a merge to `main`. Both workflows already run; this
+  records them.
+
 - **[Style guide]**: section 6 states the rule for links in a site's content
   folder. The section on checks says that a caller writes the gate reference
   on the `uses:` line. A new section says how the style guide page is
