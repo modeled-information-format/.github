@@ -119,6 +119,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`auth/apps.json`**: two consumers are removed from the record. The `ci`
+  app no longer lists `MIF/.github/workflows/deploy.yml`, which MIF #392
+  deleted. The `pages` app no longer lists
+  `ontologies/.github/workflows/release.yml`, whose `notify-mif` job
+  ontologies #148 removes. No app permission changes.
+
 - **[App manifest]**: `auth/apps.json` lists two more workflows. The org Pages
   repo's `deploy.yml` uses the `ci` app to verify ontology release
   attestations when it builds the specification into the org site, and the
