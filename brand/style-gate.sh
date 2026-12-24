@@ -17,8 +17,9 @@
 #                    canonical file at the commit the lock records, and that
 #                    commit is on the canonical repository's default branch
 #   hex-color        no hard-coded hex color in site source outside mif-brand.css
-#                    (in Markdown, fenced code and inline code spans are data
-#                    and are not read)
+#                    (in Markdown, fenced code and code spans are data and are
+#                    not read; a span is read as CommonMark reads it, with a
+#                    run of any length, and may cross a line in a paragraph)
 #   banned-word      no banned word in README.md or docs prose
 #   adr-location     decision records live at docs/adr/ADR-NNN-kebab-title.md
 #   docs-folders     the Diataxis folders are named tutorials, how-to,
@@ -837,51 +838,82 @@ function inside(s, carry, opener, closer,    o, c) {
   if (o == 0 && c == 0) return carry
   return (o > c) ? 1 : 0
 }
-# Is the text between `before` and `after` inside a Markdown code span that
-# opens and closes on this line? A span opens with a run of backticks and
-# closes with a run of the same length; a run with no partner is plain text.
-function incodespan(before, after,    i, n, k, open, rest) {
-  n = length(before); open = 0; i = 1
+# closer: where a run of exactly k backticks starts in s, at or after `from`;
+# 0 if there is none. That run closes a code span opened by a run of k.
+function closer(s, from, k,    n, i, r) {
+  n = length(s); i = from
   while (i <= n) {
-    if (substr(before, i, 1) != "`") { i++; continue }
-    k = runlen(substr(before, i), "`")
-    if (open == 0) open = k
-    else if (open == k) open = 0
-    i += k
-  }
-  if (open == 0) return 0
-  rest = after; n = length(rest); i = 1
-  while (i <= n) {
-    if (substr(rest, i, 1) != "`") { i++; continue }
-    k = runlen(substr(rest, i), "`")
-    if (k == open) return 1
-    i += k
+    if (substr(s, i, 1) != "`") { i++; continue }
+    r = runlen(substr(s, i), "`")
+    if (r == k) return i
+    i += r
   }
   return 0
 }
-# MDX: does `before` end inside a backtick pair that was opened inside a JSX
-# expression, `{` ... `}`, of this line? That is a JavaScript template literal
-# (color={`#34d3e8`}), not a Markdown code span. A brace inside a code span,
-# `{ color: #34d3e8 }`, opens nothing, and neither does an escaped one, \{.
-function jsxliteral(before,    i, n, ch, k, open, depth, at) {
-  n = length(before); open = 0; depth = 0; at = 0; i = 1
+# readspans: the code spans of one Markdown paragraph s (its lines joined by
+# newlines), read as CommonMark reads them, left to right. A span opens with a
+# run of backticks and closes at the next run of exactly that length; a run
+# with no such partner in the paragraph is plain text and opens nothing; a
+# backslash takes the next character with it, so \` opens nothing. A span may
+# cross a line. This is the reading brand/style-guide-page.sh makes.
+#
+# Span q runs from character spa[q] (its opening run) to spb[q] (the end of
+# its closing run). spj[q] is set, in MDX only, when the opening run stands
+# inside a JSX expression, `{` ... `}`, of its line: that pair is a JavaScript
+# template literal (color={`#34d3e8`}), code the page runs, not a code span.
+# A brace inside a code span opens nothing.
+function readspans(s,    n, i, ch, k, at, depth) {
+  nsp = 0; n = length(s); i = 1; depth = 0
   while (i <= n) {
-    ch = substr(before, i, 1)
-    if (ch == "`") {
-      k = runlen(substr(before, i), "`")
-      if (open == 0) { open = k; at = depth }
-      else if (open == k) open = 0
-      i += k
+    ch = substr(s, i, 1)
+    if (ch == "\n") { depth = 0; i++; continue }
+    if (ch == "\\" && i < n) {
+      if (substr(s, i + 1, 1) == "\n") depth = 0
+      i += 2
       continue
     }
-    if (open == 0) {
-      if (ch == "\\" && substr(before, i + 1, 1) ~ /[{}]/) { i += 2; continue }
+    if (ch == "`") {
+      k = runlen(substr(s, i), "`")
+      at = closer(s, i + k, k)
+      if (at > 0) {
+        nsp++; spa[nsp] = i; spb[nsp] = at + k - 1; spj[nsp] = (mdx && depth > 0)
+        i = at + k
+      } else i += k
+      continue
+    }
+    if (mdx) {
       if (ch == "{") depth++
       else if (ch == "}" && depth > 0) depth--
     }
     i++
   }
-  return (open > 0 && at > 0)
+}
+# flushblock: scan the Markdown paragraph that just ended, line by line. Each
+# line is scanned with the code spans that touch it (ls, le, lj: start, end
+# and JSX flag, in the line's own columns) and with mtext, the line with every
+# code span blanked out, so that a tag or an attribute named inside a span,
+# `<style>`, is not read as markup.
+function flushblock(    s, i, q, base, len, a, b) {
+  if (nb == 0) return
+  s = blk[1]
+  for (i = 2; i <= nb; i++) s = s "\n" blk[i]
+  readspans(s)
+  base = 0
+  for (i = 1; i <= nb; i++) {
+    len = length(blk[i]); nls = 0; mtext = blk[i]
+    for (q = 1; q <= nsp; q++) {
+      if (spb[q] <= base || spa[q] > base + len) continue
+      nls++; ls[nls] = spa[q] - base; le[nls] = spb[q] - base; lj[nls] = spj[q]
+      if (!spj[q]) {
+        a = (ls[nls] < 1) ? 1 : ls[nls]
+        b = (le[nls] > len) ? len : le[nls]
+        mtext = substr(mtext, 1, a - 1) sprintf("%" (b - a + 1) "s", "") substr(mtext, b + 1)
+      }
+    }
+    scan(blk[i], bline + i - 1)
+    base += len + 1
+  }
+  nb = 0
 }
 # Where script text s ends: "code", "str" (in a string literal) or "comment".
 # block says whether s starts inside a block comment; jsend says whether it
@@ -911,7 +943,9 @@ function jsstate(s, block,    i, n, ch, nx, q) {
   return (q != "") ? "str" : "code"
 }
 FNR == 1 {
-  fence = ""; flen = 0
+  # The last paragraph of the file before this one.
+  if (NR > 1) flushblock()
+  fence = ""; flen = 0; nb = 0; rawhtml = 0
   fname = FILENAME; sub(/^\.\//, "", fname)
   ext = fname; sub(/.*\./, "", ext); ext = tolower(ext)
   md = (ext == "md" || ext == "mdx")
@@ -929,7 +963,7 @@ md {
     # CommonMark: a backtick fence has no backtick in its info string, so
     # ```inline``` code is a code span and opens nothing.
     if ((c == "`" || c == "~") && runlen(t, c) >= 3 &&
-        !(c == "`" && index(substr(t, runlen(t, c) + 1), "`") > 0)) { fence = c; flen = runlen(t, c); next }
+        !(c == "`" && index(substr(t, runlen(t, c) + 1), "`") > 0)) { flushblock(); fence = c; flen = runlen(t, c); next }
   } else {
     if (c == fence && runlen(t, c) >= flen) {
       rest = substr(t, runlen(t, c) + 1)
@@ -937,18 +971,48 @@ md {
     }
     next
   }
+  # The rest of a Markdown file is read a paragraph at a time: the lines
+  # between two blank lines, outside fenced code. A code span is looked for
+  # inside one paragraph, so it may cross a line, as it may in
+  # brand/style-guide-page.sh.
+  #
+  # One thing ends a paragraph here that does not there: a line that opens
+  # with <style or <script. CommonMark starts an HTML block at such a line,
+  # paragraph or not, and reads no code span in it up to the closing tag. Those
+  # lines are scanned as they stand, so a backtick before the block cannot
+  # pair with one after it and hide the block.
+  if (rawhtml) {
+    nls = 0; mtext = $0; scan($0, FNR)
+    if (!instyle && !inscript) rawhtml = 0
+    next
+  }
+  if ($0 ~ /^[ \t\r]*$/) { flushblock(); next }
+  if (tolower($0) ~ /^ ? ? ?<(style|script)([ \t\r>]|$)/) {
+    flushblock()
+    nls = 0; mtext = $0; scan($0, FNR)
+    if (instyle || inscript) rawhtml = 1
+    next
+  }
+  if (nb == 0) bline = FNR
+  blk[++nb] = $0
+  next
 }
 # An Astro file opens with its script, between two --- lines.
 astro && FNR == 1 && /^---[ \t]*$/ { frontmatter = 1; next }
 astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
-{
-  line = $0; off = 0
+{ nls = 0; mtext = $0; scan($0, FNR) }
+END { flushblock() }
+# scan: report the colors of one line. text is the line and lineno its number.
+# For a Markdown line the caller has set its code spans (nls, ls, le, lj) and
+# mtext; for any other line there are no spans and mtext is the line.
+function scan(text, lineno,    line, off, start, n, tok, before, after, prev, lb, mb, where, styleattr, span, q, quoted, pre, refshape, property, longref, value, sel, i, st, low, wasstyle) {
+  line = text; off = 0
   while (match(line, /#[0-9a-fA-F]+/)) {
     start = off + RSTART
     n = RLENGTH - 1
     tok = substr(line, RSTART, RLENGTH)
-    before = substr($0, 1, start - 1)
-    after = substr($0, start + RLENGTH)
+    before = substr(text, 1, start - 1)
+    after = substr(text, start + RLENGTH)
     line = substr(line, RSTART + RLENGTH)
     off = start + RLENGTH - 1
 
@@ -958,6 +1022,8 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
 
     prev = substr(before, length(before), 1)
     lb = tolower(before)
+    # The same text with code spans blanked: what is markup before the token.
+    mb = tolower(substr(mtext, 1, start - 1))
 
     # URL fragment (page#abc, /path/#abc), owner/repo#123, HTML entity (&#123;),
     # private field access (this.#abc), a second # (##abc).
@@ -972,15 +1038,18 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
     if (lb ~ /url\([ \t]*["']?$/) continue
 
     if (js || frontmatter) where = "js"
-    else if (css || inside(lb, instyle, "<style", "</style")) where = "css"
-    else if (inside(lb, inscript, "<script", "</script")) where = "js"
+    else if (css || inside(mb, instyle, "<style", "</style")) where = "css"
+    else if (inside(mb, inscript, "<script", "</script")) where = "js"
     else where = "markup"
 
-    # Markdown prose: a value inside an inline code span, `#34d3e8`, is shown
-    # as data, not used as a color. A style attribute is never a code span,
-    # and neither is a template literal inside a JSX expression of an MDX line.
-    styleattr = (lb ~ /style[ \t]*=[ \t]*"[^"]*$/ || lb ~ /style[ \t]*=[ \t]*'[^']*$/)
-    if (md && where == "markup" && !styleattr && !(mdx && jsxliteral(before)) && incodespan(before, after)) continue
+    # Markdown prose: a value inside a code span, `#34d3e8`, is shown as data,
+    # not used as a color. A style attribute that opens outside the span is
+    # never a code span, and neither is a template literal inside a JSX
+    # expression of an MDX line (span is 2 for that one).
+    styleattr = (mb ~ /style[ \t]*=[ \t]*"[^"]*$/ || mb ~ /style[ \t]*=[ \t]*'[^']*$/)
+    span = 0
+    for (q = 1; q <= nls; q++) if (start > ls[q] && start <= le[q]) span = lj[q] ? 2 : 1
+    if (md && where == "markup" && !styleattr && span == 1) continue
 
     quoted = (prev == "\"" || prev == "'" || prev == "`")
     if (quoted) {
@@ -1039,20 +1108,20 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
       if (!quoted && prev != "=" && !styleattr && (refshape || longref) && !property && !value) continue
     }
 
-    printf "::error file=%s,line=%d::hex-color: hard-coded hex color %s; use a CSS custom property from mif-brand.css\n", esc(fname), FNR, tok
+    printf "::error file=%s,line=%d::hex-color: hard-coded hex color %s; use a CSS custom property from mif-brand.css\n", esc(fname), lineno, tok
   }
 
   # Carry the block state to the next line.
-  low = tolower($0)
+  low = tolower(mtext)
   if (js || frontmatter) {
-    jsstate($0, jsblock); jsblock = jsend
+    jsstate(text, jsblock); jsblock = jsend
   } else {
     wasstyle = (css || instyle)
     instyle = inside(low, instyle, "<style", "</style")
     inscript = inside(low, inscript, "<script", "</script")
-    if (css || instyle) csscomment = inside($0, (wasstyle ? csscomment : 0), "/*", "*/")
+    if (css || instyle) csscomment = inside(text, (wasstyle ? csscomment : 0), "/*", "*/")
     else csscomment = 0
-    if (inscript) { jsstate($0, jsblock); jsblock = jsend } else jsblock = 0
+    if (inscript) { jsstate(text, jsblock); jsblock = jsend } else jsblock = 0
   }
 }
 AWK

@@ -111,6 +111,14 @@ literal inside a JSX expression of the same line, such as
 ``color={`#34D3E8`}``, is flagged too: that is code the page runs, not a code
 span.
 
+The check reads a code span as CommonMark does. A span opens with a run of
+one or more backticks and closes at the next run of exactly that length.
+Everything between the two runs is code, a tag or an attribute named there
+included. A span may cross a line inside a paragraph, and ends with the
+paragraph: a blank line, a fenced block, or a line that opens with `<style`
+or `<script`. A run with no partner in its paragraph is plain text and hides
+nothing, and so is a backtick after a backslash.
+
 ### Logo and favicon
 
 Every site uses the chevron-M logo and favicon from the skill's assets.
@@ -251,14 +259,22 @@ out its own entry.
 | mif-docs | `https://modeled-information-format.github.io/mif-docs-plugin/` |
 | Ontology corpus | `https://modeled-information-format.github.io/ontologies/` |
 | Plugin marketplace | `https://modeled-information-format.github.io/claude-code-plugins/` |
+| mnemonic | `https://modeled-information-format.github.io/mnemonic/` |
+| MIF for Obsidian | `https://modeled-information-format.github.io/obsidian-plugin/` |
 | Structured MADR | `https://smadr.dev/` |
 | Specification (mif-spec.dev) | `https://mif-spec.dev/` |
 
-Labels are sentence case. Links end with a slash. A site may add an entry of
-its own after these, as `ontologies` does for the ontology registry. When a
-new site is published, it gains a row here and an entry on every site. A
-retired project has no row: `research-harness-template` is archived and is
-not listed.
+Labels are sentence case, except a project's own name, which is written as
+the project writes it. Links end with a slash. A site may add an entry of its
+own after these, as `ontologies` does for the ontology registry. A retired
+project has no row: `research-harness-template` is archived and is not
+listed.
+
+When a new site is published, it gains a row here, in the same pull request
+as its card on the org landing page. Every other site gains the entry at its
+next change, or through a follow-up pull request. Until then that site's
+group is short of the newest rows. The `mnemonic` and `MIF for Obsidian` rows
+were added on 2026-12-24.
 
 Inherited from: `mif-retrieval`, whose group is the fullest, and the same
 group on `doc-site`, `mif-rs`, `mif-release`, `mif-docs-plugin`, `ontologies`,
@@ -445,13 +461,21 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: modeled-information-format/.github/.github/workflows/reusable-style-gate.yml@52452d3710b417bb91ca963e2d193d1da136ade8
+    uses: modeled-information-format/.github/.github/workflows/reusable-style-gate.yml@<40-char sha>
 ```
 
 The commit a caller pins is the commit of the rules it runs: the gate script
-is taken from the same commit as the workflow. On 2026-12-24 every caller
-pins `52452d3710b417bb91ca963e2d193d1da136ade8`. A rule added to the gate
-after that commit, such as the check of link names in section 6, reaches a
+is taken from the same commit as the workflow. A caller pins the commit of
+the merge that last changed the gate. This guide does not name that commit,
+since nothing would keep the name true. To find it, in a clone of this
+repository:
+
+```bash
+git log -1 --format=%H origin/main -- brand/style-gate.sh \
+  brand/banned-words.txt .github/workflows/reusable-style-gate.yml
+```
+
+A rule added to the gate after the commit a caller pins reaches that
 repository when its caller is pinned to a later commit of this repository's
 default branch.
 
@@ -466,7 +490,7 @@ names the file, the line and the rule broken.
 | Check | Fails when |
 | --- | --- |
 | Stylesheet copy | A copy of `mif-brand.css` differs from the canonical file at the commit its lock file names, or that commit is not on this repository's default branch |
-| Hex colors | A hard-coded hex color appears in a site source file other than `mif-brand.css`, including pages reached through a `src/content/docs` link or a link inside that folder; fenced code and inline code spans in Markdown are exempt |
+| Hex colors | A hard-coded hex color appears in a site source file other than `mif-brand.css`, including pages reached through a `src/content/docs` link or a link inside that folder; fenced code and code spans in Markdown are exempt |
 | Banned words | A term from `brand/banned-words.txt` appears |
 | Decision records | A record sits outside `docs/adr`, or is misnamed |
 | Docs folders | A Diataxis folder, or a tracked link to a folder, has a wrong name, or a Diataxis folder is empty |

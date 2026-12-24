@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **[Style gate]**: the hex-color rule reads a Markdown code span as
+  CommonMark does. A span opens with a run of backticks of any length and
+  closes at the next run of exactly that length; it may cross a line inside a
+  paragraph; a run with no partner, and a backtick after a backslash, are
+  plain text. A tag or a `style` attribute named inside a span is data: a
+  `<style>` named in a span on an earlier line made the gate read the rest of
+  the page as a style block, so the published style guide page failed on
+  ``color={`#34D3E8`}``. A span that follows an unmatched longer run is now
+  read as a span, and an escaped pair of backticks no longer hides a value. A
+  line that opens with `<style` or `<script` ends the paragraph, so no span
+  reaches across such a block. In MDX, a template literal inside a JSX
+  expression is still flagged.
 - **[CI]**: the reusable `pin-check` workflow reads a reference folded onto
   the line after `uses: >-`, `uses: >`, `uses: |` or a bare `uses:`, and
   judges it as it judges one on the `uses:` line: a full 40-character commit
@@ -70,6 +82,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **[Landing page]**: cards for `mnemonic` and MIF for Obsidian, the two
+  sites published on 2026-12-24. The org profile lists both with their sites.
+- **[Style guide]**: rows for `mnemonic` and MIF for Obsidian in the "MIF
+  ecosystem" table. Every other site gains the two entries at its next
+  change or through a follow-up pull request.
+- **[Tests]**: the page built from the real `STYLE-GUIDE.md` must pass the
+  gate, as Markdown and as MDX.
 - **[Brand]**: the `mif-brand` skill at `brand/skill/`, moved in
   unchanged with its tokens (`references/tokens.json`), brand reference
   (`references/BRAND.md`) and logo, favicon and social preview assets.
@@ -105,8 +124,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **[Style guide]**: section 6 states the rule for links in a site's content
   folder. The section on checks says that a caller writes the gate reference
-  on the `uses:` line and records the commit callers pin. A new section says
-  how the style guide page is updated.
+  on the `uses:` line. A new section says how the style guide page is
+  updated.
+- **[Style guide]**: the section on checks says a caller pins the commit of
+  the merge that last changed the gate, and gives the command that finds it.
+  It no longer names a commit, which nothing kept true.
+- **[Docs]**: the task list ticks task 11 (`structured-madr`) and the merged
+  sub-tasks of tasks 12 (`obsidian-plugin`) and 13 (`mnemonic`). It adds the
+  open sub-tasks: converting the `obsidian-plugin` records to Structured
+  MADR, and the two new entries on every other site's sidebar.
 - **[Docs]**: `docs/README.md` and `docs/adr/README.md` link to pages that
   exist: the `MIF` records at `docs/adr/`, and the docs site's `how-to` and
   `explanation` sections. `docs/onboarding/RUNBOOK.md` no longer lists three

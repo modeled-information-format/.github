@@ -255,6 +255,32 @@ else
   not_ok "a folder that is not a git repository exits 2" "exit code ${code}" "$(cat "${work}/out")"
 fi
 
+# --- the real style guide page passes the gate ---------------------------------
+
+# The guide documents colors and markup in code spans. A site publishes it as
+# a page (brand/style-guide-page.sh builds it), and that site's gate reads the
+# page. So the page built from the real STYLE-GUIDE.md of this commit must
+# pass every rule that reads a page, as Markdown and as MDX.
+guide="${here}/../../STYLE-GUIDE.md"
+for ext in md mdx; do
+  repo="${work}/guide-page-${ext}"
+  mkdir -p "${repo}/docs/reference" "${repo}/src/content"
+  printf -- '---\ntitle: MIF style guide\ndescription: The style standard.\n---\n\nAn old body.\n' \
+    >"${repo}/docs/reference/style-guide.${ext}"
+  ln -s ../../docs "${repo}/src/content/docs"
+  if bash "${here}/../style-guide-page.sh" "${guide}" "${repo}/docs/reference/style-guide.${ext}" \
+    "${repo}/docs/reference/style-guide.${ext}.lock" modeled-information-format/.github \
+    0123456789abcdef0123456789abcdef01234567 >"${work}/out" 2>&1; then
+    git -C "${repo}" init -q
+    git -C "${repo}" add -A -f
+    run_gate "${repo}" --only hex-color,banned-word,docs-folders
+    expect_gate "the page built from the real STYLE-GUIDE.md passes the gate (.${ext})" 0 ""
+  else
+    not_ok "the page built from the real STYLE-GUIDE.md passes the gate (.${ext})" \
+      "style-guide-page.sh failed" "$(cat "${work}/out")"
+  fi
+done
+
 # --- a lock's commit must be on the canonical default branch -------------------
 
 git_quiet() {
