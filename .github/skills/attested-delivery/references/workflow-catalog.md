@@ -1,4 +1,4 @@
-# Workflow catalog — the 23 central reusable workflows
+# Workflow catalog — the 24 central reusable workflows
 
 This is the deliberate, named index of every reusable workflow the
 attested-delivery plugin ships. Each is a **bundled plugin resource**: it lives
@@ -390,4 +390,20 @@ copy of the manifest.
 - **Inputs:** none (`workflow_call: {}`). **Secrets:** none. **Outputs:** none.
 - **Permissions:** job `validate` needs `contents: read`.
 - **Predicate:** none — a manifest-integrity gate, not a SARIF/attestation seam.
+- **Allow-list:** none (GitHub-created `actions/checkout` only).
+
+### `${CLAUDE_PLUGIN_ROOT}/workflows/reusable-style-gate.yml` — org style check
+Runs `brand/style-gate.sh` over the caller's git-tracked files and fails when a rule in
+`STYLE-GUIDE.md` is broken, naming the file, line and rule for every failure. Six rules:
+`brand-css-copy`, `hex-color`, `banned-word`, `adr-location`, `docs-folders`,
+`required-files`. The script is taken from this repository at the same commit the caller
+pins the workflow to (ADR-014).
+
+- **Inputs:** `gate-ref` (string, default the pinned commit); `local-gate` (boolean,
+  default `false`, for the `.github` repo itself); `only` (string, comma-separated rule
+  ids, default all six). **Secrets:** none. **Outputs:** none.
+- **Permissions:** top-level `{}`; job `style-gate` needs `contents: read`, `actions: read`.
+- **Job / check context:** job id `style-gate`, name `style-gate` → required-check
+  context `style-gate / style-gate`.
+- **Predicate:** none — a style gate, not a SARIF/attestation seam.
 - **Allow-list:** none (GitHub-created `actions/checkout` only).

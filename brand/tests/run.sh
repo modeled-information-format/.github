@@ -1,0 +1,364 @@
+#!/usr/bin/env bash
+# Tests for brand/style-gate.sh.
+#
+# brand/tests/fixtures/<rule-id>/ holds tiny invented repository trees:
+#
+#   pass*/          the gate must exit 0 on it
+#   fail*/          the gate must exit 1 on it, and report exactly the
+#                   findings listed in the file fail*.expect beside it
+#   fail*.expect    one finding per line: `<file> <line>`
+#   setup.sh        (optional, inside a tree) run in the copied tree, then
+#                   removed; it makes build-output folders that are not stored
+#
+# Each tree is copied to a temporary folder and made a git repository there,
+# because the gate reads only git-tracked files. Nothing is fetched: the
+# brand-css-copy fixtures compare against fixtures/brand-css-copy/canonical.css
+# through STYLE_GATE_CANONICAL_FILE.
+#
+# After the fixture trees come the tests that need more than a tree:
+#
+#   - a lock's commit must be on the canonical default branch. Tested twice,
+#     offline: against a local canonical clone made here, with a merged and an
+#     unmerged commit (STYLE_GATE_CANONICAL_GIT), and against the GitHub API
+#     path with a stand-in `curl` that answers the compare request.
+#   - brand/tests/workflow-tests.sh: the two shell scripts inside
+#     .github/workflows/brand-sync.yml, run as written against a stub `gh`.
+#
+# Usage: bash brand/tests/run.sh
+
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+gate="${here}/../style-gate.sh"
+fixtures="${here}/fixtures"
+canonical="${fixtures}/brand-css-copy/canonical.css"
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/style-gate-tests.XXXXXX")"
+trap 'rm -rf "${work}"' EXIT
+
+passed=0
+failed=0
+
+ok() {
+  passed=$((passed + 1))
+  echo "ok    $1"
+}
+
+not_ok() {
+  failed=$((failed + 1))
+  echo "FAIL  $1"
+  shift
+  local line
+  for line in "$@"; do
+    echo "        ${line}"
+  done
+}
+
+# prepare <fixture tree> <destination>: copy the tree and track every file.
+prepare() {
+  mkdir -p "$2"
+  cp -R "$1/." "$2/"
+  if [ -f "$2/setup.sh" ]; then
+    (cd "$2" && bash ./setup.sh)
+    rm "$2/setup.sh"
+  fi
+  git -C "$2" init -q
+  # -f: a contributor's global gitignore must not drop fixture files.
+  git -C "$2" add -A -f
+}
+
+# run_gate <repo> <args...>: run the gate with a clean environment; the output
+# goes to ${work}/out and the exit code to the variable `code`. The canonical
+# stylesheet is the fixture file unless `gate_env` holds other settings (as
+# NAME=value words), in which case those are used instead.
+gate_env=()
+run_gate() {
+  local repo="$1"
+  shift
+  code=0
+  if [ "${#gate_env[@]}" -eq 0 ]; then
+    gate_env=("STYLE_GATE_CANONICAL_FILE=${canonical}")
+  fi
+  env -u GITHUB_REPOSITORY -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_API_URL \
+    -u STYLE_GATE_CANONICAL_FILE -u STYLE_GATE_CANONICAL_GIT -u STYLE_GATE_CANONICAL_BRANCH \
+    -u STYLE_GATE_BANNED_WORDS "${gate_env[@]}" \
+    bash "${gate}" "$@" "${repo}" >"${work}/out" 2>&1 || code=$?
+  gate_env=()
+}
+
+# expect_gate <label> <exit code> <text the output must hold, or ''>: check the
+# last run_gate.
+expect_gate() {
+  if [ "${code}" -ne "$2" ]; then
+    not_ok "$1" "exit code ${code}, expected $2" "$(cat "${work}/out")"
+  elif [ -n "$3" ] && ! grep -Fq -- "$3" "${work}/out"; then
+    not_ok "$1" "the output does not hold: $3" "$(cat "${work}/out")"
+  else
+    ok "$1"
+  fi
+}
+
+for rule_dir in "${fixtures}"/*/; do
+  rule="$(basename "${rule_dir}")"
+  seen_pass=0
+  seen_fail=0
+  for tree in "${rule_dir}"*/; do
+    name="$(basename "${tree}")"
+    label="${rule}/${name}"
+    repo="${work}/${rule}-${name}"
+    prepare "${tree%/}" "${repo}"
+    run_gate "${repo}" --only "${rule}"
+
+    case "${name}" in
+      pass*)
+        seen_pass=1
+        if [ "${code}" -eq 0 ]; then
+          ok "${label} exits 0"
+        else
+          not_ok "${label} exits 0" "exit code ${code}" "$(cat "${work}/out")"
+        fi
+        ;;
+      fail*)
+        seen_fail=1
+        expect="${rule_dir}${name}.expect"
+        if [ ! -f "${expect}" ]; then
+          not_ok "${label} has an .expect file" "missing ${expect}"
+          continue
+        fi
+        if [ "${code}" -eq 1 ]; then
+          ok "${label} exits 1"
+        else
+          not_ok "${label} exits 1" "exit code ${code}" "$(cat "${work}/out")"
+        fi
+
+        # Every finding names a file, a line and this rule, and has a message.
+        total="$(grep -c '^::error' "${work}/out" || true)"
+        formed="$(grep -Ec "^::error file=[^,]+,line=[0-9]+::${rule}: .+" "${work}/out" || true)"
+        if [ "${total}" -gt 0 ] && [ "${total}" -eq "${formed}" ]; then
+          ok "${label} names file, line and rule in all ${total} findings"
+        else
+          not_ok "${label} names file, line and rule in every finding" \
+            "${formed} of ${total} findings are well formed" "$(cat "${work}/out")"
+        fi
+
+        # The findings are exactly the expected ones: none missing, none extra.
+        awk 'NF { printf "file=%s,line=%s\n", $1, $2 }' "${expect}" | sort >"${work}/want"
+        sed -n 's/^::error \(file=[^,]*,line=[0-9]*\)::.*/\1/p' "${work}/out" | sort >"${work}/got"
+        if diff "${work}/want" "${work}/got" >"${work}/diff" 2>&1; then
+          ok "${label} reports exactly the expected findings"
+        else
+          not_ok "${label} reports exactly the expected findings" \
+            "diff (< expected, > reported):" "$(cat "${work}/diff")"
+        fi
+        ;;
+      *)
+        not_ok "${label}" "a fixture tree must be named pass* or fail*"
+        ;;
+    esac
+  done
+  if [ "${seen_pass}" -eq 1 ] && [ "${seen_fail}" -eq 1 ]; then
+    ok "${rule} has a passing and a failing fixture"
+  else
+    not_ok "${rule} has a passing and a failing fixture"
+  fi
+done
+
+# --- behavior that is not tied to one rule -------------------------------------
+
+# A failure in one rule is not reported when another rule is selected.
+repo="${work}/required-files-fail"
+run_gate "${repo}" --only hex-color
+if [ "${code}" -eq 0 ]; then
+  ok "--only runs the selected rule and no other"
+else
+  not_ok "--only runs the selected rule and no other" "exit code ${code}" "$(cat "${work}/out")"
+fi
+
+# Without --only every rule runs, and all failures are reported in one run.
+repo="${work}/all-rules"
+mkdir -p "${repo}"
+cp -R "${fixtures}/adr-location/fail/." "${repo}/"
+cp -R "${fixtures}/docs-folders/fail/." "${repo}/"
+git -C "${repo}" init -q
+git -C "${repo}" add -A -f
+run_gate "${repo}"
+rules_hit="$(sed -n 's/^::error [^:]*::\([a-z-]*\): .*/\1/p' "${work}/out" | sort -u | tr '\n' ' ')"
+if [ "${code}" -eq 1 ] && [ "${rules_hit}" = "adr-location docs-folders required-files " ]; then
+  ok "one run reports the failures of every rule"
+else
+  not_ok "one run reports the failures of every rule" "exit code ${code}; rules: ${rules_hit}" "$(cat "${work}/out")"
+fi
+
+# With no argument the gate checks the folder it is run in.
+code=0
+(cd "${work}/required-files-pass" &&
+  env -u GITHUB_REPOSITORY bash "${gate}" --only required-files) >"${work}/out" 2>&1 || code=$?
+if [ "${code}" -eq 0 ]; then
+  ok "the repo root defaults to the current folder"
+else
+  not_ok "the repo root defaults to the current folder" "exit code ${code}" "$(cat "${work}/out")"
+fi
+
+# An unknown rule id is a usage error, not a pass.
+run_gate "${work}/required-files-pass" --only no-such-rule
+if [ "${code}" -eq 2 ]; then
+  ok "an unknown rule id exits 2"
+else
+  not_ok "an unknown rule id exits 2" "exit code ${code}" "$(cat "${work}/out")"
+fi
+
+# A folder that is not a git repository is an error, not a pass.
+mkdir -p "${work}/not-a-repo"
+run_gate "${work}/not-a-repo"
+if [ "${code}" -eq 2 ]; then
+  ok "a folder that is not a git repository exits 2"
+else
+  not_ok "a folder that is not a git repository exits 2" "exit code ${code}" "$(cat "${work}/out")"
+fi
+
+# --- a lock's commit must be on the canonical default branch -------------------
+
+git_quiet() {
+  git -c user.name=style-gate-tests -c user.email=style-gate-tests@example.invalid \
+    -c commit.gpgsign=false "$@" >/dev/null
+}
+
+# A local canonical repository: `main` holds the fixture stylesheet (commit
+# $merged); the branch `unmerged` changes it (commit $unmerged) and was never
+# merged.
+cg="${work}/canonical-git"
+mkdir -p "${cg}/brand"
+git -C "${cg}" init -q
+git -C "${cg}" symbolic-ref HEAD refs/heads/main
+cp "${canonical}" "${cg}/brand/mif-brand.css"
+git -C "${cg}" add -A
+git_quiet -C "${cg}" commit -q -m "canonical stylesheet"
+merged="$(git -C "${cg}" rev-parse HEAD)"
+git -C "${cg}" checkout -q -b unmerged
+printf ':root { --mif-machine: #ff00ff; }\n' >"${cg}/brand/mif-brand.css"
+git -C "${cg}" add -A
+git_quiet -C "${cg}" commit -q -m "a change nobody merged"
+unmerged="$(git -C "${cg}" rev-parse HEAD)"
+cp "${cg}/brand/mif-brand.css" "${work}/unmerged.css"
+git -C "${cg}" checkout -q main
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+# make_site <dir> <stylesheet> <commit>: a site repository whose copy is the
+# stylesheet and whose lock records the commit, with a correct sha256.
+make_site() {
+  mkdir -p "$1/src/styles"
+  cp "$2" "$1/src/styles/mif-brand.css"
+  printf '{\n  "source": "modeled-information-format/.github",\n  "path": "brand/mif-brand.css",\n  "commit": "%s",\n  "sha256": "%s"\n}\n' \
+    "$3" "$(sha256_of "$2")" >"$1/src/styles/mif-brand.css.lock"
+  git -C "$1" init -q
+  git -C "$1" add -A -f
+}
+
+make_site "${work}/site-merged" "${canonical}" "${merged}"
+make_site "${work}/site-unmerged" "${work}/unmerged.css" "${unmerged}"
+make_site "${work}/site-unknown" "${canonical}" "0123456789abcdef0123456789abcdef01234567"
+
+gate_env=("STYLE_GATE_CANONICAL_GIT=${cg}")
+run_gate "${work}/site-merged" --only brand-css-copy
+expect_gate "local clone: a lock that records a merged commit passes" 0 ""
+
+# The copy and the lock agree with each other and with the file at the commit:
+# only the commit's place in history is wrong.
+gate_env=("STYLE_GATE_CANONICAL_GIT=${cg}")
+run_gate "${work}/site-unmerged" --only brand-css-copy
+expect_gate "local clone: a lock that records an unmerged commit fails" 1 \
+  "::error file=src/styles/mif-brand.css.lock,line=4::brand-css-copy: commit ${unmerged} is not on the default branch (main)"
+
+gate_env=("STYLE_GATE_CANONICAL_GIT=${cg}" "STYLE_GATE_CANONICAL_BRANCH=unmerged")
+run_gate "${work}/site-unmerged" --only brand-css-copy
+expect_gate "local clone: naming the branch lets an unmerged commit be tried" 0 ""
+
+gate_env=("STYLE_GATE_CANONICAL_GIT=${cg}" "STYLE_GATE_CANONICAL_BRANCH=no-such-branch")
+run_gate "${work}/site-merged" --only brand-css-copy
+expect_gate "local clone: a named branch that does not exist fails" 1 "cannot verify that commit ${merged}"
+
+gate_env=("STYLE_GATE_CANONICAL_GIT=${cg}")
+run_gate "${work}/site-unknown" --only brand-css-copy
+expect_gate "local clone: a commit the clone does not hold fails" 1 "cannot verify that commit 0123456789abcdef0123456789abcdef01234567"
+
+# The GitHub API path, with a stand-in curl: it answers the repository, compare
+# and contents requests the gate makes, and records every URL asked for.
+mkdir -p "${work}/bin"
+cat >"${work}/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+# Stand-in for curl in the style-gate tests. FAKE_COMPARE is the status the
+# compare request answers with, or `error` for an HTTP failure.
+set -euo pipefail
+dest=""
+url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) dest="$2"; shift 2 ;;
+    -H | --retry) shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+echo "${url}" >>"${FAKE_CURL_LOG}"
+case "${url}" in
+  https://api.github.com/repos/modeled-information-format/.github)
+    printf '{\n  "name": ".github",\n  "default_branch": "main"\n}\n' >"${dest}"
+    ;;
+  https://api.github.com/repos/modeled-information-format/.github/compare/main...*)
+    [ "${FAKE_COMPARE}" != "error" ] || exit 22
+    # A file's own "status" comes first, as a trap for a careless reader.
+    printf '{\n  "files": [{"status": "modified"}],\n  "status": "%s",\n  "ahead_by": 0\n}\n' "${FAKE_COMPARE}" >"${dest}"
+    ;;
+  https://api.github.com/repos/modeled-information-format/.github/contents/brand/mif-brand.css\?ref=*)
+    cp "${FAKE_CANONICAL}" "${dest}"
+    ;;
+  *)
+    exit 22
+    ;;
+esac
+STUB
+chmod +x "${work}/bin/curl"
+
+for status in behind identical; do
+  : >"${work}/curl.log"
+  gate_env=("PATH=${work}/bin:${PATH}" "FAKE_COMPARE=${status}" "FAKE_CANONICAL=${canonical}" "FAKE_CURL_LOG=${work}/curl.log")
+  run_gate "${work}/site-merged" --only brand-css-copy
+  expect_gate "GitHub API: compare status '${status}' passes" 0 ""
+done
+for status in ahead diverged; do
+  : >"${work}/curl.log"
+  gate_env=("PATH=${work}/bin:${PATH}" "FAKE_COMPARE=${status}" "FAKE_CANONICAL=${work}/unmerged.css" "FAKE_CURL_LOG=${work}/curl.log")
+  run_gate "${work}/site-unmerged" --only brand-css-copy
+  expect_gate "GitHub API: compare status '${status}' fails" 1 \
+    "::error file=src/styles/mif-brand.css.lock,line=4::brand-css-copy: commit ${unmerged} is not on the default branch (main)"
+  if grep -q '/contents/' "${work}/curl.log"; then
+    not_ok "GitHub API: the file at a commit that is '${status}' is never fetched" "$(cat "${work}/curl.log")"
+  else
+    ok "GitHub API: the file at a commit that is '${status}' is never fetched"
+  fi
+done
+: >"${work}/curl.log"
+gate_env=("PATH=${work}/bin:${PATH}" "FAKE_COMPARE=error" "FAKE_CANONICAL=${canonical}" "FAKE_CURL_LOG=${work}/curl.log")
+run_gate "${work}/site-merged" --only brand-css-copy
+expect_gate "GitHub API: a failed compare request fails the check, it does not pass it" 1 \
+  "cannot verify that commit ${merged}"
+
+# --- the scripts inside brand-sync.yml ------------------------------------------
+
+echo
+if bash "${here}/workflow-tests.sh"; then
+  ok "workflow-tests.sh"
+else
+  not_ok "workflow-tests.sh" "see its output above"
+fi
+
+echo
+echo "${passed} passed, ${failed} failed"
+[ "${failed}" -eq 0 ]

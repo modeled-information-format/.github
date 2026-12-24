@@ -1,0 +1,5 @@
+/* Invented canonical stylesheet for the style-gate tests. */
+:root {
+  --mif-machine: #34d3e8;
+  --mif-human: #f5b642;
+}

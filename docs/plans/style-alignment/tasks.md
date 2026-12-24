@@ -66,8 +66,8 @@ Every repository task starts and ends with the same steps, written once here:
         reference and assets
   - [ ] 2.2 Merge the four versions of `mif-brand.css` found on the eleven
         sites into one canonical file with dark values and light overrides
-  - [ ] 2.3 Write one decision record for the pinned versions (Astro 7.5.1,
-        Starlight 0.43.3), the copied stylesheet, the `docs/adr` location and
+  - [ ] 2.3 Write one decision record for the pinned versions (Astro 7.5.3,
+        Starlight 0.43.4), the copied stylesheet, the `docs/adr` location and
         the folder names
   - [ ] 2.4 Add the canonical `.editorconfig` and markdownlint configuration
   - [ ] 2.5 Write `STYLE-GUIDE.md` covering PRD sections 1 to 6, each rule
@@ -126,6 +126,11 @@ Each task in this milestone has the same sub-tasks:
 
 - [ ] 6. `mif-docs-plugin`
   - [ ] 6.1 The sub-tasks above
+  - [ ] 6.2 Stop describing mif-docs as only a Claude Code plugin in its
+        README and site; it is a documentation skill suite
+  - [ ] 6.3 Document the `mif-mcp` server as a way to get the skills: it
+        delivers them over the MCP skills extension to any MCP client. Correct
+        the pages that call it an optional add-on with six tools
   - _Requirements: as task 4_
 
 - [ ] 7. `ontologies`

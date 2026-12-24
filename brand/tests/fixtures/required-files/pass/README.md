@@ -1,0 +1,3 @@
+# README
+
+Invented fixture file.

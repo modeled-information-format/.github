@@ -1,0 +1,3 @@
+# CONTRIBUTING
+
+Invented fixture file.

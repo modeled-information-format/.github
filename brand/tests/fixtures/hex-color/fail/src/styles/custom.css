@@ -1,0 +1,7 @@
+/* Hard-coded colors. */
+a { color: #34d3e8; }
+.hero { background: linear-gradient(#fff, #0a0d13cc); }
+.card {
+  border-color:
+    #2e3a4d;
+}

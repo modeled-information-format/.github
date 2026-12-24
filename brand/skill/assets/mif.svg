@@ -1,0 +1,13 @@
+<svg width="240" height="64" viewBox="0 0 240 64" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MIF — Modeled Information Format">
+  <title>MIF — Modeled Information Format</title>
+  <desc>A chevron "M" of two halves meeting at one point: the left half in machine-cyan (the structure a parser reads) and the right half in human-amber (the meaning a person reads), converging on a light node — the single artifact both readers share.</desc>
+  <!-- Mark: chevron M, two readers meeting at one vertex -->
+  <g transform="translate(8 8)" fill="none" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M6 42 L6 6 L24 29" stroke="#34D3E8"/>
+    <path d="M24 29 L42 6 L42 42" stroke="#F5B642"/>
+    <path d="M24 25.6 L27.4 29 L24 32.4 L20.6 29 Z" fill="#E8EEF6" stroke="none"/>
+  </g>
+  <!-- Wordmark -->
+  <text x="72" y="36" font-family="ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace" font-size="26" font-weight="700" letter-spacing="0.02em" fill="#E8EEF6">MIF</text>
+  <text x="73" y="52" font-family="ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace" font-size="8.5" font-weight="400" letter-spacing="0.01em" fill="#7C8AA0">Modeled Information Format</text>
+</svg>

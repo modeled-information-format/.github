@@ -1,0 +1,150 @@
+# Reusable workflow: style-gate — the org style check (STYLE-GUIDE.md).
+#
+# Runs `brand/style-gate.sh` over the caller's git-tracked files. Six rules,
+# each failure reported as an annotation naming the file, the line and the
+# rule; the job reports every failure, then fails:
+#
+#   brand-css-copy   a site's mif-brand.css copy matches its mif-brand.css.lock
+#                    and the canonical brand/mif-brand.css at the lock's commit
+#   hex-color        no hard-coded hex color in site source outside mif-brand.css
+#   banned-word      no banned word (brand/banned-words.txt) in README or docs
+#   adr-location     decision records live at docs/adr/ADR-NNN-kebab-title.md
+#   docs-folders     Diataxis folders are tutorials, how-to, reference,
+#                    explanation, and none is empty
+#   required-files   README, CONTRIBUTING, SECURITY, LICENSE, CHANGELOG,
+#                    .editorconfig and a markdownlint configuration exist
+#
+# WHERE THE SCRIPT COMES FROM. A reusable workflow runs in the CALLER's
+# checkout, so `brand/style-gate.sh` and `brand/banned-words.txt` are not on
+# disk. No other reusable here fetches an org script, so there was no pattern
+# to inherit; this one checks out `modeled-information-format/.github` into the
+# side folder `.style-gate/` (sparse: `brand/` only) at the SAME commit as this
+# workflow file, so the rules a caller pins are the rules that run. A composite
+# action was rejected for the reason ADR-011 gives: it would add an allow-list
+# entry and a second pin in every caller. The side folder is untracked in the
+# caller, and the gate reads only `git ls-files`, so it is never checked itself.
+#
+# That commit is not exposed to a called workflow as an expression context, so
+# the job reads it from the run's `referenced_workflows` (GitHub API, needs
+# `actions: read`). A caller may instead pass it as `gate-ref`. It must be a
+# full commit SHA either way; the job fails closed when it cannot resolve one.
+# In this repository the caller sets `local-gate: true` and the job runs the
+# script from the pull request itself.
+#
+# The canonical stylesheet at a lock's commit is read from this (public)
+# repository through the GitHub API with the run's own token, and only after
+# the compare API confirms the commit is on this repository's default branch:
+# a commit of an unmerged branch or of a fork is served like any other, and a
+# lock that names one must fail. The script's offline hooks
+# (STYLE_GATE_CANONICAL_*) skip or redirect that check, so the run step sets
+# them empty: a caller cannot switch it off. No App token and no third-party
+# action is used, so this reusable needs no allow-list entry.
+#
+# Caller MUST pin this workflow by full commit SHA.
+#
+# Usage:
+#   jobs:
+#     style-gate:
+#       permissions:
+#         contents: read
+#         actions: read
+#       uses: modeled-information-format/.github/.github/workflows/reusable-style-gate.yml@<sha>
+
+name: style-gate
+
+on:
+  workflow_call:
+    inputs:
+      gate-ref:
+        description: 'Commit SHA of modeled-information-format/.github to take the gate script from (default: the commit this workflow is pinned to)'
+        required: false
+        type: string
+        default: ''
+      local-gate:
+        description: 'Run brand/style-gate.sh from the caller checkout (for the .github repository itself)'
+        required: false
+        type: boolean
+        default: false
+      only:
+        description: 'Comma-separated rule ids to run (default: all six)'
+        required: false
+        type: string
+        default: ''
+
+permissions: {}
+
+jobs:
+  style-gate:
+    name: style-gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve the gate's commit
+        id: ref
+        if: ${{ !inputs.local-gate }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE_REF: ${{ inputs.gate-ref }}
+          RUN_ID: ${{ github.run_id }}
+          CALLER: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ref="${GATE_REF}"
+          if [ -z "${ref}" ]; then
+            # The commit the caller pinned this workflow to, as GitHub recorded
+            # it for the run. A caller that names this workflow twice at two
+            # commits is ambiguous: take none.
+            ref="$(gh api "repos/${CALLER}/actions/runs/${RUN_ID}" --jq '
+              [.referenced_workflows[]?
+               | select(.path | startswith("modeled-information-format/.github/.github/workflows/reusable-style-gate.yml@"))
+               | .sha] | unique | if length == 1 then .[0] else "" end' || true)"
+          fi
+          if ! printf '%s' "${ref}" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::style-gate: cannot resolve the commit of the gate script (got '${ref}'). Grant the calling job 'actions: read', or pass the pinned commit SHA as the 'gate-ref' input."
+            exit 1
+          fi
+          echo "sha=${ref}" >> "${GITHUB_OUTPUT}"
+          echo "Gate script: modeled-information-format/.github@${ref}"
+
+      - name: Checkout the gate script (.github, brand/ only)
+        if: ${{ !inputs.local-gate }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: modeled-information-format/.github
+          ref: ${{ steps.ref.outputs.sha }}
+          path: .style-gate
+          sparse-checkout: brand
+          persist-credentials: false
+
+      - name: Run style-gate
+        env:
+          # Reads brand/mif-brand.css at a lock's commit from the public
+          # .github repository, and asks whether that commit is on its
+          # default branch; nothing else.
+          GH_TOKEN: ${{ github.token }}
+          # The offline test hooks, off: in CI the lock's commit is always
+          # checked against the real default branch.
+          STYLE_GATE_CANONICAL_FILE: ''
+          STYLE_GATE_CANONICAL_GIT: ''
+          STYLE_GATE_CANONICAL_BRANCH: ''
+          LOCAL_GATE: ${{ inputs.local-gate }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -euo pipefail
+          if [ "${LOCAL_GATE}" = "true" ]; then
+            gate="brand/style-gate.sh"
+          else
+            gate=".style-gate/brand/style-gate.sh"
+          fi
+          if [ -n "${ONLY}" ]; then
+            bash "${gate}" --only "${ONLY}" .
+          else
+            bash "${gate}" .
+          fi

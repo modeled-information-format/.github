@@ -1,0 +1,53 @@
+# Repo-CI gate (not a reusable): the org style check on this repository's own
+# pull requests, and the tests of the check itself.
+#
+#   style-gate        calls reusable-style-gate.yml from this checkout with
+#                     `local-gate: true`, so a pull request that changes
+#                     brand/style-gate.sh is checked by its own version of it.
+#   style-gate-tests  runs ShellCheck (preinstalled on the runner) on the gate
+#                     and its tests, then brand/tests/run.sh, offline: one
+#                     passing and at least one failing fixture tree per rule,
+#                     the check that a lock's commit is on the default branch,
+#                     and the shell scripts inside brand-sync.yml, run as
+#                     written against a stub `gh` (workflow-tests.sh).
+#
+# Other repositories call the reusable instead; see its header for usage.
+name: style-gate-ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  style-gate:
+    name: style-gate
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/reusable-style-gate.yml
+    with:
+      local-gate: true
+
+  style-gate-tests:
+    name: style-gate-tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ShellCheck the gate and its tests
+        run: |
+          set -euo pipefail
+          shellcheck --version
+          shellcheck brand/style-gate.sh brand/tests/run.sh brand/tests/workflow-tests.sh
+      - name: Run the fixture tests
+        run: |
+          set -euo pipefail
+          bash brand/tests/run.sh

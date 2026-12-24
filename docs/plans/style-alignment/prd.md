@@ -144,9 +144,9 @@ it names an Obsidian folder as such.
 
 ### 3. Site structure
 
-3.1 Every site SHALL be built with Astro 7.5.1 and Starlight 0.43.3, the newest
-pair in use in the org on 2026-12-23, pinned exactly in every repository. The org landing page in `.github` is the
-one exception: it stays a single hand-written page under requirement 3.5.
+3.1 Every site SHALL be built with Astro 7.5.3 and Starlight 0.43.4, the newest
+pair in use in the org on 2026-12-23, pinned exactly in every repository. The
+org landing page in `.github` is the one exception: it stays a single hand-written page under requirement 3.5.
 
 3.2 Every site's sidebar SHALL contain the "MIF ecosystem" group linking the org
 root, the specification and the sibling sites.
