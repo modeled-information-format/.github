@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The landing page's "Specification" card now opens the specification's first
+  page, `https://mif-spec.dev/introduction/`. After `mif-spec.dev` became the
+  address of the org site, the card led back to the landing page itself.
+
 - **[Style guide]**: the guide no longer names the opening tag of a style
   element in a code span. The gate took that name for a real tag and read the
   rest of the published style guide page as a style sheet, so the page failed
