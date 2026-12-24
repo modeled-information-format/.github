@@ -22,7 +22,8 @@
 #   banned-word      no banned word in README.md or docs prose
 #   adr-location     decision records live at docs/adr/ADR-NNN-kebab-title.md
 #   docs-folders     the Diataxis folders are named tutorials, how-to,
-#                    reference, explanation, and none is empty
+#                    reference, explanation, and none is empty; a tracked
+#                    link to a folder is judged by its name, as a folder is
 #   required-files   the root files every repository carries are present
 #
 # Environment:
@@ -85,6 +86,22 @@ readonly ALL_RULES="brand-css-copy hex-color banned-word adr-location docs-folde
 #   mif-rs keeps docs/references/errors/: it is the published address of its
 #   RFC 9457 problem types, live and compiled into released binaries.
 readonly EXCEPTIONS="docs-folders modeled-information-format/mif-rs docs/references/errors/"
+
+# Stated exceptions for a link's name. One per line: rule id, repository, the
+# tracked link, the folder it leads to. In that repository, that rule does not
+# judge the name of that one link, and only while it leads to that folder.
+#
+#   mif-rs publishes docs/references/ through site/src/content/docs/references:
+#   that is how docs/references/errors/ is served at the address above. Any
+#   other file under docs/references/ still fails, by the folder's own name.
+readonly LINK_EXCEPTIONS="docs-folders modeled-information-format/mif-rs site/src/content/docs/references docs/references"
+
+# The names docs-folders refuses, each with the name it must be. The second
+# list is for a link only: a folder of decision records under another name is
+# adr-location's finding, but a link to docs/adr named `decisions` is one
+# tracked entry that rule does not read, and it publishes the wrong address.
+readonly WRONG_FOLDER_NAMES="tutorial:tutorials how-tos:how-to howto:how-to guides:how-to concepts:explanation explanations:explanation references:reference"
+readonly WRONG_LINK_NAMES="${WRONG_FOLDER_NAMES} decisions:adr adrs:adr"
 
 usage() {
   sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -627,6 +644,23 @@ EOF
   cat "${list}"
 }
 
+# link_excepted <rule-id> <link> <folder it leads to>: does a stated exception
+# cover this link's name, for this rule in this repository?
+link_excepted() {
+  local repo e_rule e_repo e_link e_target
+  repo="$(repository_name)"
+  [ -n "${repo}" ] || return 1
+  while read -r e_rule e_repo e_link e_target; do
+    if [ "${e_rule}" = "$1" ] && [ "${e_repo}" = "${repo}" ] &&
+      [ "${e_link}" = "$2" ] && [ "${e_target}" = "$3" ]; then
+      return 0
+    fi
+  done <<EOF
+${LINK_EXCEPTIONS}
+EOF
+  return 1
+}
+
 # ---- site content behind a link ----------------------------------------------
 
 # Several sites keep their pages in docs/ and track `src/content/docs` (or
@@ -1160,18 +1194,18 @@ check_adr_location() {
 # ---- 5. docs-folders ---------------------------------------------------------
 
 check_docs_folders() {
+  local link pair want
   resolve_content_links
   report_link_errors docs-folders
   # The docs roots: the three fixed ones, and any folder a content link names.
   { printf '%s\n' docs src/content/docs site/src/content/docs; cat "${tmp}/content-roots"; } |
     LC_ALL=C sort -u >"${tmp}/docs-roots"
   grep -Ev '(^|/)(node_modules|dist)/' "${tmp}/files" | without_exceptions docs-folders |
-    awk -F/ -v rootsfile="${tmp}/docs-roots" '
+    awk -F/ -v rootsfile="${tmp}/docs-roots" -v wrongnames="${WRONG_FOLDER_NAMES}" '
       function esc(s) { gsub(/%/, "%25", s); gsub(/,/, "%2C", s); gsub(/:/, "%3A", s); return s }
       BEGIN {
-        wrong["tutorial"] = "tutorials"; wrong["how-tos"] = "how-to"; wrong["howto"] = "how-to"
-        wrong["guides"] = "how-to"; wrong["concepts"] = "explanation"; wrong["explanations"] = "explanation"
-        wrong["references"] = "reference"
+        npairs = split(wrongnames, pairs, " ")
+        for (i = 1; i <= npairs; i++) { split(pairs[i], pair, ":"); wrong[pair[1]] = pair[2] }
         right["tutorials"] = 1; right["how-to"] = 1; right["reference"] = 1; right["explanation"] = 1
         while ((getline r < rootsfile) > 0) if (r != "") { roots[++nroots] = r; depth[nroots] = split(r, unused, "/") }
       }
@@ -1198,6 +1232,43 @@ check_docs_folders() {
             printf "::error file=%s,line=1::docs-folders: folder %s/ is empty; create a Diataxis folder when its first document exists\n", esc(first[dir]), dir
         }
       }' >>"${findings}" || true
+
+  # A tracked link directly under a docs root is one entry in the file list,
+  # not a folder, so the pass above never sees it. Its name is still the URL
+  # segment a site publishes the linked folder under, so a link to a folder is
+  # judged by its name as a folder is. A link to one file is not a folder.
+  #
+  # A wrong-named link whose target is refused (absolute, or leaving the
+  # repository) or leads to nothing tracked is reported here too, with the
+  # reason and the name, unless this run already reported the link: inside a
+  # site's content folder report_link_errors has, and one finding per link is
+  # enough. Under plain docs/ no other rule reads the link at all.
+  while IFS= read -r link; do
+    case "${link}" in
+      */*) ;;
+      *) continue ;;
+    esac
+    grep -Fxq -- "${link%/*}" "${tmp}/docs-roots" || continue
+    want=""
+    for pair in ${WRONG_LINK_NAMES}; do
+      if [ "${pair%%:*}" = "${link##*/}" ]; then want="${pair#*:}"; fi
+    done
+    [ -n "${want}" ] || continue
+    resolve_link_path "${link}"
+    if [ -n "${link_path}" ] && is_tracked "${link_path}"; then continue; fi
+    if [ -n "${link_path}" ] && ! has_tracked_files "${link_path}"; then
+      link_error="leads to ${link_path}, which is not a tracked file or folder of this repository"
+      link_path=""
+    fi
+    if [ -z "${link_path}" ]; then
+      if grep -Fxq -- "${link}" "${tmp}/file-link-reported"; then continue; fi
+      printf '%s\n' "${link}" >>"${tmp}/file-link-reported"
+      fail "${link}" 1 docs-folders "the link ${link} ${link_error}, and a link here must be named ${want}, not ${link##*/}"
+      continue
+    fi
+    if link_excepted docs-folders "${link}" "${link_path}"; then continue; fi
+    fail "${link}" 1 docs-folders "link ${link} must be named ${want}: a site publishes the folder it leads to (${link_path}/) under the link's name"
+  done < <(grep -Ev '(^|/)(node_modules|dist)/' "${tmp}/links" || true)
 }
 
 # ---- 6. required-files -------------------------------------------------------

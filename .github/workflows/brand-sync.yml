@@ -1,7 +1,8 @@
 ---
 name: brand-sync
 
-# Copies the canonical brand stylesheet to every site repository (PRD 1.7).
+# Copies the canonical brand stylesheet to every site repository (PRD 1.7),
+# and the style guide to the site page that publishes it (PRD 8.1).
 #
 # When brand/mif-brand.css changes on main, open (or update) ONE pull request
 # in each site repository that replaces its copy of mif-brand.css and rewrites
@@ -9,11 +10,35 @@ name: brand-sync
 # style-gate check in the target then passes on that pull request: the copy is
 # byte-identical to the canonical file at the commit the lock records.
 #
+# When STYLE-GUIDE.md changes on main, the same pull request, on the same
+# branch, rebuilds the page `docs/reference/style-guide.md` in each repository
+# that publishes the guide, and rewrites the `style-guide.md.lock` beside it.
+# The page is not a byte copy: brand/style-guide-page.sh keeps the page's own
+# frontmatter, names the commit in a note, and makes the guide's relative
+# links absolute. That script's header says exactly how, and
+# brand/tests/style-guide-page-tests.sh tests it. Nothing in style-gate checks
+# the page: this workflow is what keeps it current, and a page edited by hand
+# is put back the next time it runs.
+#
+# Every run looks at both. A push that changed one file still brings the other
+# up to date in a target that lags, in the one pull request.
+#
+# A page lock whose sha256 is the guide's is kept with its commit, as a
+# stylesheet lock is. Before that, the job asks this repository for
+# STYLE-GUIDE.md at the lock's commit and compares its sha256 with the lock's;
+# a lock that does not hold is written again with the canonical commit. The
+# commit is not checked against the default branch here.
+#
+# A page that cannot be built (no page beside the lock, or a link the builder
+# refuses) does not hold back the stylesheet: the copy is synced and its pull
+# request opened, and then the step fails, naming the page.
+#
 # DISCOVERY, not a list. A site repository is any unarchived org repository
 # whose default branch holds `src/styles/mif-brand.css.lock` or
-# `site/src/styles/mif-brand.css.lock` (the two places style-gate looks). A
-# repository opts in by committing a lock file and out by removing it. Archived
-# repositories are skipped (PRD 9.2: they are synced when next unarchived).
+# `site/src/styles/mif-brand.css.lock` (the two places style-gate looks), or
+# `docs/reference/style-guide.md.lock`. A repository opts in by committing a
+# lock file and out by removing it. Archived repositories are skipped (PRD
+# 9.2: they are synced when next unarchived).
 #
 # IDENTITY: the `catalog` App (auth/apps.json, ADR-011). The job must push a
 # branch and open a pull request in OTHER repositories, which GITHUB_TOKEN
@@ -21,7 +46,8 @@ name: brand-sync
 # contents:write and pull_requests:write. `catalog` is the fit: its recorded
 # purpose is exactly this shape of work (re-pin a vendored file to a new
 # upstream commit and open a pull request for it, as the catalog hub and
-# mif-rs's vendor-skills do), and it is installed on every repository.
+# mif-rs's vendor-skills do), and it is installed on every repository. The
+# style guide page is the same shape of work and needs no further permission.
 # `automerge` is the approving identity for bot pull requests and must stay
 # distinct from their author. `pages` and `release` have no pull_requests
 # permission, `ci` is read-only, `issues` has no contents permission. Each
@@ -32,7 +58,7 @@ name: brand-sync
 # The pull request is left for the target's own checks and a maintainer: this
 # workflow approves nothing and merges nothing. It does close its own pull
 # request, and delete its branch, when the target's default branch already
-# holds the canonical file: a sync for a canonical commit that was since
+# holds the canonical files: a sync for a canonical commit that was since
 # reverted must not stay open and mergeable.
 #
 # The two `run:` scripts below are tested by brand/tests/workflow-tests.sh,
@@ -43,6 +69,9 @@ name: brand-sync
     branches: [main]
     paths:
       - brand/mif-brand.css
+      - STYLE-GUIDE.md
+      # A change to how the page is built changes every page.
+      - brand/style-guide-page.sh
   workflow_dispatch:
     inputs:
       dry-run:
@@ -110,7 +139,8 @@ jobs:
               continue
             fi
             locks=""
-            for lock in src/styles/mif-brand.css.lock site/src/styles/mif-brand.css.lock; do
+            for lock in src/styles/mif-brand.css.lock site/src/styles/mif-brand.css.lock \
+              docs/reference/style-guide.md.lock; do
               # No ref: the contents API reads the default branch. Only a 404
               # means "no lock file". Any other answer (403 for a rate limit or
               # a missing permission, 5xx, none at all) fails the run: read as
@@ -142,7 +172,7 @@ jobs:
             echo "has-targets=true" >>"${GITHUB_OUTPUT}"
           else
             echo "has-targets=false" >>"${GITHUB_OUTPUT}"
-            echo "::notice::no site repository holds a mif-brand.css.lock — nothing to do"
+            echo "::notice::no site repository holds a mif-brand.css.lock or a style-guide.md.lock — nothing to do"
           fi
 
   sync:
@@ -169,7 +199,9 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Checkout the canonical stylesheet (.github, brand/ only)
+      # A sparse checkout in cone mode (the default) holds the named folder
+      # and the files at the root, STYLE-GUIDE.md among them.
+      - name: Checkout the canonical files (.github, brand/ and the root files)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: canonical
@@ -184,7 +216,7 @@ jobs:
           token: ${{ steps.token.outputs.token }}
           path: target
 
-      - name: Replace the copy, rewrite the lock, open or update the pull request
+      - name: Replace the copies, rewrite the locks, open or update the pull request
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           APP_SLUG: ${{ steps.token.outputs.app-slug }}
@@ -195,19 +227,83 @@ jobs:
           LOCKS: ${{ matrix.locks }}
           SOURCE: ${{ github.repository }}
           COMMIT: ${{ github.sha }}
+          # Reads STYLE-GUIDE.md at a lock's commit from this repository. The
+          # App token above is scoped to the target repository alone.
+          SOURCE_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry-run || false }}
         run: |
           set -euo pipefail
           canonical="${GITHUB_WORKSPACE}/canonical/brand/mif-brand.css"
           [ -f "${canonical}" ] || { echo "::error::brand/mif-brand.css is missing at ${COMMIT}"; exit 1; }
           sha256="$(sha256sum "${canonical}" | awk '{print $1}')"
+          guide="${GITHUB_WORKSPACE}/canonical/STYLE-GUIDE.md"
+          page_builder="${GITHUB_WORKSPACE}/canonical/brand/style-guide-page.sh"
           branch="chore/brand-sync"
           cd target
 
           changed=()
+          css_changed=0
+          page_changed=0
+          page_failed=""
+          # finish: every way out of this script after the copies are made.
+          # A page that could not be built fails the step here, after the
+          # stylesheet has been committed, pushed and put in a pull request.
+          finish() {
+            if [ -n "${page_failed}" ]; then
+              echo "::error::${REPO}: the style guide page docs/reference/style-guide.md could not be built (${page_failed}). Any stylesheet change was still synced."
+              exit 1
+            fi
+            exit 0
+          }
           # shellcheck disable=SC2086 # LOCKS is a space-separated list of fixed paths
           for lock in ${LOCKS}; do
             copy="${lock%.lock}"
+            if [ "${lock}" = "docs/reference/style-guide.md.lock" ]; then
+              # The page that publishes the style guide. A page that cannot
+              # be built must not hold back the stylesheet: the failure is
+              # kept, the loop goes on, and the step fails at its end.
+              if [ ! -f "${guide}" ]; then
+                page_failed="STYLE-GUIDE.md is missing at ${COMMIT}"
+                continue
+              fi
+              # The builder keeps the commit of a lock that records the
+              # guide's sha256. Before it does, check that the lock tells the
+              # truth: the canonical repository must hold STYLE-GUIDE.md with
+              # that sha256 at that commit. A lock that fails this is removed,
+              # so the builder writes a new one with the canonical commit. A
+              # request that fails is treated the same way.
+              if [ -f "${lock}" ] && [ ! -L "${lock}" ]; then
+                locked="$(tr -d '\n\r' < "${lock}" | sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+                locked_sha="$(tr -d '\n\r' < "${lock}" | sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+                if ! printf '%s' "${locked}" | grep -Eq '^[0-9a-f]{40}$' ||
+                  ! GH_TOKEN="${SOURCE_TOKEN:-${GH_TOKEN}}" gh api -H "Accept: application/vnd.github.raw+json" \
+                    "repos/${SOURCE}/contents/STYLE-GUIDE.md?ref=${locked}" > "${RUNNER_TEMP}/guide-at-lock" ||
+                  [ "$(sha256sum < "${RUNNER_TEMP}/guide-at-lock" | awk '{print $1}')" != "${locked_sha}" ]; then
+                  echo "::notice::${REPO}: ${lock} records commit '${locked}', where ${SOURCE} does not hold STYLE-GUIDE.md with the lock's sha256 — the lock is written again"
+                  rm -f "${lock}"
+                fi
+              fi
+              # The builder writes the page and the lock only where they
+              # differ from what the guide gives, and prints what it wrote.
+              # It writes nothing when it fails (a lock with no page beside
+              # it, a link it refuses), and says why on stderr.
+              page_rc=0
+              bash "${page_builder}" "${guide}" "${copy}" "${lock}" "${SOURCE}" "${COMMIT}" \
+                > "${RUNNER_TEMP}/page-written" || page_rc=$?
+              if [ "${page_rc}" -ne 0 ]; then
+                page_failed="style-guide-page.sh exited ${page_rc}; its message is above"
+                continue
+              fi
+              if [ ! -s "${RUNNER_TEMP}/page-written" ]; then
+                echo "${REPO}: ${copy} is already in sync"
+                continue
+              fi
+              while IFS= read -r written; do
+                changed+=("${written}")
+              done < "${RUNNER_TEMP}/page-written"
+              page_changed=1
+              continue
+            fi
             # Already this exact file, and the lock says so: leave the recorded
             # commit alone. It still names a commit holding these bytes.
             if [ -f "${copy}" ] && cmp -s "${canonical}" "${copy}" && grep -q "\"${sha256}\"" "${lock}"; then
@@ -218,7 +314,15 @@ jobs:
             printf '{\n  "source": "%s",\n  "path": "brand/mif-brand.css",\n  "commit": "%s",\n  "sha256": "%s"\n}\n' \
               "${SOURCE}" "${COMMIT}" "${sha256}" > "${lock}"
             changed+=("${copy}" "${lock}")
+            css_changed=1
           done
+          if [ "${css_changed}" -eq 1 ] && [ "${page_changed}" -eq 1 ]; then
+            what="mif-brand.css and the style guide page"
+          elif [ "${page_changed}" -eq 1 ]; then
+            what="the style guide page"
+          else
+            what="mif-brand.css"
+          fi
           # The open sync pull request, if there is one: this repository's
           # own branch, never a fork's branch of the same name.
           open_pr() {
@@ -228,6 +332,9 @@ jobs:
           }
 
           if [ "${#changed[@]}" -eq 0 ]; then
+            # A page that could not be built says nothing about whether this
+            # repository is in sync: leave any open pull request alone.
+            [ -z "${page_failed}" ] || finish
             echo "::notice::${REPO} is already in sync with ${SOURCE}@${COMMIT} — nothing to copy"
             # A sync branch left over from an earlier canonical commit is now
             # stale: the canonical file was reverted, or its change reached
@@ -251,7 +358,7 @@ jobs:
               exit 0
             fi
             if [ -n "${pr}" ]; then
-              gh pr close "${pr}" --repo "${REPO}" --comment "Closed by the \`brand-sync\` workflow in \`${SOURCE}\`: the default branch (\`${BASE}\`) already holds the canonical \`brand/mif-brand.css\` as of ${SOURCE}@${COMMIT} (sha256 \`${sha256}\`), so the change this pull request carries is out of date. Either the canonical file was changed back, or the same change was merged another way. Merging this would put an old stylesheet back, so the branch \`${branch}\` is deleted too. A new pull request is opened when the canonical file next differs from this repository's copy."
+              gh pr close "${pr}" --repo "${REPO}" --comment "Closed by the \`brand-sync\` workflow in \`${SOURCE}\`: the default branch (\`${BASE}\`) already holds the canonical files as of ${SOURCE}@${COMMIT} (\`brand/mif-brand.css\` sha256 \`${sha256}\`, and the style guide page where this repository has one), so the change this pull request carries is out of date. Either the canonical file was changed back, or the same change was merged another way. Merging this would put an old copy back, so the branch \`${branch}\` is deleted too. A new pull request is opened when a canonical file next differs from this repository's copy."
               echo "::notice::${REPO}: closed stale pull request #${pr}"
             fi
             if [ "${has_branch}" -eq 1 ]; then
@@ -268,34 +375,49 @@ jobs:
           git add -- "${changed[@]}"
           if git diff --cached --quiet; then
             echo "::notice::${REPO}: nothing to commit"
-            exit 0
+            finish
           fi
-          git commit -q -m "chore(brand): sync mif-brand.css to ${SOURCE}@${COMMIT:0:12}"
+          git commit -q -m "chore(brand): sync ${what} to ${SOURCE}@${COMMIT:0:12}"
           git show --stat --format='%H %s' HEAD
 
           if [ "${DRY_RUN}" = "true" ]; then
             echo "::notice::dry run — ${REPO} would be updated; nothing pushed"
-            exit 0
+            finish
           fi
 
           # One branch, so one pull request per repository: a newer canonical
           # commit replaces the branch, rebuilt on the current default branch.
           git push --force origin "${branch}"
 
-          title="chore(brand): sync mif-brand.css from ${SOURCE}"
+          title="chore(brand): sync ${what} from ${SOURCE}"
           {
-            echo "Replaces this repository's copy of \`mif-brand.css\` with the canonical file and records where it came from."
-            echo
-            echo "- Source: \`${SOURCE}\`, \`brand/mif-brand.css\`"
-            echo "- Commit: https://github.com/${SOURCE}/commit/${COMMIT}"
-            echo "- sha256: \`${sha256}\`"
-            echo
+            if [ "${css_changed}" -eq 1 ]; then
+              echo "Replaces this repository's copy of \`mif-brand.css\` with the canonical file and records where it came from."
+              echo
+              echo "- Source: \`${SOURCE}\`, \`brand/mif-brand.css\`"
+              echo "- Commit: https://github.com/${SOURCE}/commit/${COMMIT}"
+              echo "- sha256: \`${sha256}\`"
+              echo
+            fi
+            if [ "${page_changed}" -eq 1 ]; then
+              echo "Rebuilds the page that publishes the style guide from the canonical \`STYLE-GUIDE.md\`. The page keeps its own frontmatter. The lock beside it records the commit and the sha256 of \`STYLE-GUIDE.md\` there."
+              echo
+              echo "- Source: \`${SOURCE}\`, \`STYLE-GUIDE.md\`"
+              echo "- Commit: https://github.com/${SOURCE}/commit/${COMMIT}"
+              echo
+            fi
             echo "Files changed:"
             echo
             printf -- '- %s\n' "${changed[@]}"
             echo
-            echo "Do not edit the copy here: change \`brand/mif-brand.css\` in \`${SOURCE}\` and this pull request is opened again. The \`style-gate\` check fails if the copy and its lock disagree."
-            echo
+            if [ "${css_changed}" -eq 1 ]; then
+              echo "Do not edit the stylesheet copy here: change \`brand/mif-brand.css\` in \`${SOURCE}\` and this pull request is opened again. The \`style-gate\` check fails if the copy and its lock disagree."
+              echo
+            fi
+            if [ "${page_changed}" -eq 1 ]; then
+              echo "Do not edit the page's text here: change \`STYLE-GUIDE.md\` in \`${SOURCE}\`. A page edited by hand is put back by the next run."
+              echo
+            fi
             echo "Opened by the \`brand-sync\` workflow in \`${SOURCE}\`."
           } > "${RUNNER_TEMP}/body.md"
 
@@ -308,3 +430,4 @@ jobs:
             gh pr create --repo "${REPO}" --base "${BASE}" --head "${branch}" \
               --title "${title}" --body-file "${RUNNER_TEMP}/body.md"
           fi
+          finish

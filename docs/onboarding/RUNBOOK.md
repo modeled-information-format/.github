@@ -22,10 +22,8 @@ architecture as its CI/release backbone; the MIF spec itself lives at
 | --- | --- | --- |
 | `.github` | Org community-health defaults + reusable attested quality-gate workflows + signer workflows | reusables: sast-codeql, sca-osv, trivy, checkov, scorecard, vex, attest-scan, verify-gates, actionlint, sign-and-attest, verify-attestation, pin-check |
 | `MIF` | The Modeled Information Format specification, JSON Schemas, and `mif_convert` tooling | flagship; migrating from `zircote/MIF` (branch `develop/v1.0.0`) |
-| `attested-pipeline-template` | Language-agnostic attested release pipeline | template |
-| `rust-template` | Rust attested template (5-platform build, SBOM, gates) | template |
-| `attested-iac-template` | OpenTofu/Terraform attested IaC template (module + per-cloud examples, Checkov gate) | template |
-| doc site (`modeled-information-format.github.io`) | Astro Starlight ecosystem docs — will ultimately reside in this `.github` repo | distinct from the MIF spec site at mif-spec.dev |
+| `mif-repo-template` | Language-agnostic attested release pipeline (Copier) | template; a private repo |
+| doc site (`modeled-information-format.github.io`) | Astro Starlight ecosystem docs — built from the `doc-site` repo and composed into the org Pages site by the `modeled-information-format.github.io` repo | distinct from the MIF spec site at mif-spec.dev |
 
 ## Automation identity — GitHub App `modeled-information-format-ci`
 
@@ -54,7 +52,7 @@ toggle and the Actions allow-list are UI-only.
 
 ## Verifying a release
 
-```
+```bash
 gh release download <tag> --repo modeled-information-format/<repo> --pattern '<artifact>'
 gh attestation verify <artifact> --repo modeled-information-format/<repo>
 gh attestation verify <artifact> --repo modeled-information-format/<repo> --predicate-type https://cyclonedx.org/bom

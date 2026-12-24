@@ -11,7 +11,7 @@ This directory holds **organization-level** Architecture Decision Records (ADRs)
 for the `modeled-information-format` org — the cross-repo CI, security, release,
 and governance decisions that the org's reusable workflows and shared
 infrastructure implement. Repo-specific ADRs live in their own repos (for
-example, `MIF/adr/`); this directory records decisions that apply org-wide.
+example, `MIF/docs/adr/`); this directory records decisions that apply org-wide.
 
 ## Format
 
@@ -52,4 +52,4 @@ governs.
 ## See also
 
 - [Org runbooks](../runbooks/) — operational procedures (labels, branch protection, releases) that these decisions are executed through.
-- [`MIF/adr/`](https://github.com/modeled-information-format/MIF/tree/main/adr) — the MIF spec's repo-level ADRs.
+- [`MIF/docs/adr/`](https://github.com/modeled-information-format/MIF/tree/main/docs/adr) — the MIF spec's repo-level ADRs.

@@ -32,6 +32,11 @@
 #     path with a stand-in `curl` that answers the compare request.
 #   - brand/tests/workflow-tests.sh: the two shell scripts inside
 #     .github/workflows/brand-sync.yml, run as written against a stub `gh`.
+#   - brand/tests/style-guide-page-tests.sh: brand/style-guide-page.sh, which
+#     builds the site page that publishes STYLE-GUIDE.md and its lock.
+#   - brand/tests/pin-check-tests.sh: the shell script inside
+#     .github/workflows/pin-check.yml, run as written against invented
+#     workflow files.
 #
 # Usage: bash brand/tests/run.sh
 
@@ -430,6 +435,17 @@ if bash "${here}/workflow-tests.sh"; then
 else
   not_ok "workflow-tests.sh" "see its output above"
 fi
+
+# --- the style guide page builder, and the script inside pin-check.yml ---------
+
+for suite in style-guide-page-tests.sh pin-check-tests.sh; do
+  echo
+  if bash "${here}/${suite}"; then
+    ok "${suite}"
+  else
+    not_ok "${suite}" "see its output above"
+  fi
+done
 
 echo
 echo "${passed} passed, ${failed} failed"
