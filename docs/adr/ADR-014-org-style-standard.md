@@ -421,7 +421,7 @@ Work items, in order. Each is one or more tasks in the
 - **Date:** 2026-12-23
 - **Source:** `docs/plans/style-alignment/prd.md`,
   `docs/plans/style-alignment/tasks.md`, `STYLE-GUIDE.md`,
-  `brand/mif-brand.css`, `.github/skills/mif-brand/`, and the default branch
+  `brand/mif-brand.css`, `brand/skill/`, and the default branch
   of each org repository as read on 2026-12-23.
 - **Related ADRs:** ADR-002, ADR-009, ADR-011
 

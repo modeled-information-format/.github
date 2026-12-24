@@ -14,7 +14,8 @@
 #
 # Rules:
 #   brand-css-copy   a site's mif-brand.css copy matches its lock file and the
-#                    canonical file at the commit the lock records
+#                    canonical file at the commit the lock records, and that
+#                    commit is on the canonical repository's default branch
 #   hex-color        no hard-coded hex color in site source outside mif-brand.css
 #   banned-word      no banned word in README.md or docs prose
 #   adr-location     decision records live at docs/adr/ADR-NNN-kebab-title.md
@@ -27,12 +28,24 @@
 #                              beside this script)
 #   STYLE_GATE_CANONICAL_FILE  a local file to use as the canonical
 #                              mif-brand.css at every commit. For tests and
-#                              offline runs: the lock's commit is not fetched.
-#   STYLE_GATE_CANONICAL_GIT   a local clone of the canonical repository; the
-#                              file is read with `git show <commit>:<path>`.
-#   GH_TOKEN / GITHUB_TOKEN    used, when set, to fetch the canonical file
-#                              through the GitHub API. Without one the file is
-#                              fetched from raw.githubusercontent.com.
+#                              offline runs: the lock's commit is neither
+#                              fetched nor checked against the default branch.
+#   STYLE_GATE_CANONICAL_GIT   a local clone of the canonical repository. The
+#                              commit must be an ancestor of its default branch
+#                              (`git merge-base --is-ancestor`); the file is
+#                              read with `git show <commit>:<path>`.
+#   STYLE_GATE_CANONICAL_BRANCH  with STYLE_GATE_CANONICAL_GIT only: the ref to
+#                              treat as the default branch (default:
+#                              origin/HEAD, then origin/main, then main). This
+#                              is how a lock that pins a commit not yet merged
+#                              is tried locally: name the branch that holds it.
+#   GH_TOKEN / GITHUB_TOKEN    sent, when set, with the GitHub API requests
+#                              that check the lock's commit and read the
+#                              canonical file. Without one they are anonymous.
+#   GITHUB_API_URL             the API root (default https://api.github.com)
+#
+# The reusable workflow sets none of the three STYLE_GATE_CANONICAL_* hooks: in
+# CI a lock's commit is always checked against the real default branch.
 #
 # Dependencies: bash (3.2 or later), git, grep, sed, awk, curl, and sha256sum
 # or shasum. The awk programs use no interval expressions, so they run under
@@ -115,6 +128,8 @@ if [ -n "${canonical_git}" ]; then
     *) canonical_git="$(pwd)/${canonical_git}" ;;
   esac
 fi
+canonical_branch="${STYLE_GATE_CANONICAL_BRANCH:-}"
+api_url="${GITHUB_API_URL:-https://api.github.com}"
 
 cd "${root:-.}" || die "cannot enter ${root}"
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$(pwd) is not a git work tree"
@@ -159,7 +174,8 @@ awk_over() {
   shift
   [ -s "${list}" ] || return 0
   # Prefix ./ so that a file name holding `=` is not read as an assignment.
-  sed 's|^|./|' "${list}" | tr '\n' '\0' | xargs -0 awk "$@" >>"${findings}"
+  sed 's|^|./|' "${list}" | tr '\n' '\0' | xargs -0 awk "$@" >>"${findings}" ||
+    die "awk failed while scanning files"
 }
 
 # Keep only the files that still exist in the work tree.
@@ -186,9 +202,98 @@ line_of() {
   printf '%s' "${n:-1}"
 }
 
+# api_get <path> <dest> [<accept>]: GET a GitHub API path into a file, asking
+# for the given media type. Fails on any HTTP error.
+api_get() {
+  local token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+  if [ -n "${token}" ]; then
+    curl -fsSL --retry 3 \
+      -H "Authorization: Bearer ${token}" \
+      -H "Accept: ${3:-application/vnd.github+json}" \
+      -H "X-GitHub-Api-Version: 2022-11-28" \
+      -o "$2" "${api_url}/$1"
+  else
+    curl -fsSL --retry 3 \
+      -H "Accept: ${3:-application/vnd.github+json}" \
+      -H "X-GitHub-Api-Version: 2022-11-28" \
+      -o "$2" "${api_url}/$1"
+  fi
+}
+
+# local_default_ref: the ref that stands for the default branch in the local
+# clone STYLE_GATE_CANONICAL_GIT, or nothing.
+local_default_ref() {
+  local ref
+  for ref in "${canonical_branch}" \
+    "$(git -C "${canonical_git}" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)" \
+    origin/main main; do
+    [ -n "${ref}" ] || continue
+    if git -C "${canonical_git}" rev-parse -q --verify "${ref}^{commit}" >/dev/null 2>&1; then
+      printf '%s' "${ref}"
+      return 0
+    fi
+    # A branch that was named but does not exist is an error, not a fallback.
+    [ "${ref}" != "${canonical_branch}" ] || return 0
+  done
+}
+
+# commit_on_default_branch <commit>: is the commit reachable from the default
+# branch of the canonical repository? A commit of an unmerged branch or of a
+# fork is served by the contents API like any other, so the file at a lock's
+# commit is trusted only after this says yes.
+#
+# Prints one word: `yes`, `no` (it exists but is not on the default branch) or
+# `unknown` (the check could not be made), then a detail for the message.
+commit_on_default_branch() {
+  local commit="$1" branch status out
+  out="${tmp}/reach-${commit}.json"
+  if [ -n "${canonical_file}" ]; then
+    echo "yes local-file"
+    return 0
+  fi
+  if [ -n "${canonical_git}" ]; then
+    branch="$(local_default_ref)"
+    if [ -z "${branch}" ]; then
+      echo "unknown no default branch found in ${canonical_git}"
+    elif ! git -C "${canonical_git}" cat-file -e "${commit}^{commit}" 2>/dev/null; then
+      echo "unknown ${canonical_git} has no such commit"
+    elif git -C "${canonical_git}" merge-base --is-ancestor "${commit}" "${branch}" 2>/dev/null; then
+      echo "yes ${branch}"
+    else
+      echo "no ${branch}"
+    fi
+    return 0
+  fi
+  if [ -z "${default_branch:-}" ]; then
+    if api_get "repos/${CANONICAL_REPO}" "${tmp}/repo.json"; then
+      default_branch="$(tr -d '\n\r' <"${tmp}/repo.json" |
+        sed -n 's/.*"default_branch"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+    fi
+    if [ -z "${default_branch:-}" ]; then
+      echo "unknown the default branch of ${CANONICAL_REPO} could not be read"
+      return 0
+    fi
+  fi
+  # base...head: `behind` or `identical` means head (the lock's commit) holds
+  # nothing the default branch lacks, so it is on it. `ahead` and `diverged`
+  # mean it is not. The four words are matched as a set because other objects
+  # in the response have a "status" of their own (a file's is `modified`).
+  if ! api_get "repos/${CANONICAL_REPO}/compare/${default_branch}...${commit}?per_page=1" "${out}"; then
+    echo "unknown the compare request for ${default_branch}...${commit} failed (no such commit, or the API is unreachable)"
+    return 0
+  fi
+  status="$(grep -oE '"status"[[:space:]]*:[[:space:]]*"(behind|identical|ahead|diverged)"' "${out}" |
+    head -n 1 | sed 's/.*"\([a-z]*\)"$/\1/' || true)"
+  case "${status}" in
+    behind | identical) echo "yes ${default_branch}" ;;
+    ahead | diverged) echo "no ${default_branch}" ;;
+    *) echo "unknown the compare response for ${default_branch}...${commit} has no status" ;;
+  esac
+}
+
 # fetch_canonical <commit> <dest>: write the canonical stylesheet at a commit.
 fetch_canonical() {
-  local commit="$1" dest="$2" token
+  local commit="$1" dest="$2"
   if [ -n "${canonical_file}" ]; then
     [ -f "${canonical_file}" ] || return 1
     cp "${canonical_file}" "${dest}"
@@ -198,22 +303,13 @@ fetch_canonical() {
     git -C "${canonical_git}" show "${commit}:${CANONICAL_PATH}" >"${dest}" 2>/dev/null
     return $?
   fi
-  token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
-  if [ -n "${token}" ]; then
-    curl -fsSL --retry 3 \
-      -H "Authorization: Bearer ${token}" \
-      -H "Accept: application/vnd.github.raw+json" \
-      -H "X-GitHub-Api-Version: 2022-11-28" \
-      -o "${dest}" \
-      "https://api.github.com/repos/${CANONICAL_REPO}/contents/${CANONICAL_PATH}?ref=${commit}"
-    return $?
-  fi
-  curl -fsSL --retry 3 -o "${dest}" \
-    "https://raw.githubusercontent.com/${CANONICAL_REPO}/${commit}/${CANONICAL_PATH}"
+  api_get "repos/${CANONICAL_REPO}/contents/${CANONICAL_PATH}?ref=${commit}" "${dest}" \
+    "application/vnd.github.raw+json"
 }
 
 check_brand_css_copy() {
-  local rule="brand-css-copy" copy lock source path commit sha actual canon ok
+  local rule="brand-css-copy" copy lock source path commit sha actual canon ok reach
+  default_branch=""
 
   # The canonical repository holds the file itself, not a copy of it.
   if is_tracked "brand/style-gate.sh" || [ "${GITHUB_REPOSITORY:-}" = "${CANONICAL_REPO}" ]; then
@@ -259,6 +355,23 @@ check_brand_css_copy() {
       fail "${copy}" 1 "${rule}" "the copy's sha256 ${actual} differs from the lock's ${sha}: the copy was edited, or the lock is stale"
     fi
 
+    # Trust the commit only if it is on the canonical default branch.
+    if [ ! -f "${tmp}/reach-${commit}.txt" ]; then
+      commit_on_default_branch "${commit}" >"${tmp}/reach-${commit}.txt"
+    fi
+    reach="$(cat "${tmp}/reach-${commit}.txt")"
+    case "${reach}" in
+      yes\ *) ;;
+      no\ *)
+        fail "${lock}" "$(line_of commit "${lock}")" "${rule}" "commit ${commit} is not on the default branch (${reach#no }) of ${CANONICAL_REPO}: it belongs to an unmerged branch or a fork. A lock must record a commit that has been merged there"
+        continue
+        ;;
+      *)
+        fail "${lock}" "$(line_of commit "${lock}")" "${rule}" "cannot verify that commit ${commit} is on the default branch of ${CANONICAL_REPO}: ${reach#unknown }"
+        continue
+        ;;
+    esac
+
     canon="${tmp}/canonical-${commit}.css"
     if [ ! -f "${canon}" ]; then
       if ! fetch_canonical "${commit}" "${canon}"; then
@@ -277,10 +390,24 @@ check_brand_css_copy() {
 
 write_hex_awk() {
   cat >"${tmp}/hex.awk" <<'AWK'
-# Flags `#` + 3, 4, 6 or 8 hex digits where it is used as a color. Everything
-# below the token scan is about telling a color from the other things that
-# look like one: URL fragments, Markdown anchors, issue references, HTML
-# entities, CSS id selectors and JavaScript private fields.
+# Flags `#` + 3, 4, 6 or 8 hex digits where it is used as a color.
+#
+# A token is first cleared of the things that only look like a color whatever
+# the file: a longer name, a URL fragment, a Markdown anchor, an HTML entity, a
+# fragment attribute, url(#id). What is left is judged by where it stands:
+#
+#   css     a .css file or a <style> block. A color, unless it is in a comment
+#           or reads as an id selector.
+#   js      a script file, an Astro frontmatter or a <script> block. A color
+#           only inside a string literal or a CSS declaration (a template
+#           literal's line); never in a comment or as a private member.
+#   markup  everything else: HTML, Astro templates, Markdown prose.
+#
+# A token of 3 or 4 decimal digits (#123, #1234) is also what an issue
+# reference looks like. Outside css it is a color only where a color is
+# plainly meant: in quotes, in a style attribute, after `=`, after a CSS
+# property name such as `color:`, or after a CSS value such as `1px solid`.
+# 6 and 8 digits are always a color.
 function esc(s) {
   gsub(/%/, "%25", s); gsub(/,/, "%2C", s); gsub(/:/, "%3A", s)
   return s
@@ -290,19 +417,64 @@ function runlen(s, c,    n) {
   while (substr(s, n + 1, 1) == c) n++
   return n
 }
+# Position of the last occurrence of t in s, or 0.
+function lastidx(s, t,    p, base, k) {
+  p = 0; base = 0
+  while ((k = index(substr(s, base + 1), t)) > 0) { p = base + k; base = p }
+  return p
+}
+# After reading s, are we inside an open/close pair? carry is the state before.
+function inside(s, carry, opener, closer,    o, c) {
+  o = lastidx(s, opener); c = lastidx(s, closer)
+  if (o == 0 && c == 0) return carry
+  return (o > c) ? 1 : 0
+}
+# Where script text s ends: "code", "str" (in a string literal) or "comment".
+# block says whether s starts inside a block comment; jsend says whether it
+# ends inside one.
+function jsstate(s, block,    i, n, ch, nx, q) {
+  n = length(s); q = ""
+  for (i = 1; i <= n; i++) {
+    ch = substr(s, i, 1)
+    if (block) {
+      if (ch == "*" && substr(s, i + 1, 1) == "/") { block = 0; i++ }
+      continue
+    }
+    if (q != "") {
+      if (ch == "\\") i++
+      else if (ch == q) q = ""
+      continue
+    }
+    if (ch == "\"" || ch == "'" || ch == "`") { q = ch; continue }
+    if (ch == "/") {
+      nx = substr(s, i + 1, 1)
+      if (nx == "/") { jsend = 0; return "comment" }
+      if (nx == "*") { block = 1; i++ }
+    }
+  }
+  jsend = block
+  if (block) return "comment"
+  return (q != "") ? "str" : "code"
+}
 FNR == 1 {
   fence = ""; flen = 0
   fname = FILENAME; sub(/^\.\//, "", fname)
   ext = fname; sub(/.*\./, "", ext); ext = tolower(ext)
   md = (ext == "md" || ext == "mdx")
   js = (ext == "ts" || ext == "tsx" || ext == "js" || ext == "jsx" || ext == "mjs")
+  css = (ext == "css")
+  astro = (ext == "astro")
+  frontmatter = 0; instyle = 0; inscript = 0; csscomment = 0; jsblock = 0
 }
 md {
   # Fenced code blocks are examples, not styling: skip them.
   t = $0; sub(/^[ \t>]*/, "", t)
   c = substr(t, 1, 1)
   if (fence == "") {
-    if ((c == "`" || c == "~") && runlen(t, c) >= 3) { fence = c; flen = runlen(t, c); next }
+    # CommonMark: a backtick fence has no backtick in its info string, so
+    # ```inline``` code is a code span and opens nothing.
+    if ((c == "`" || c == "~") && runlen(t, c) >= 3 &&
+        !(c == "`" && index(substr(t, runlen(t, c) + 1), "`") > 0)) { fence = c; flen = runlen(t, c); next }
   } else {
     if (c == fence && runlen(t, c) >= flen) {
       rest = substr(t, runlen(t, c) + 1)
@@ -311,6 +483,9 @@ md {
     next
   }
 }
+# An Astro file opens with its script, between two --- lines.
+astro && FNR == 1 && /^---[ \t]*$/ { frontmatter = 1; next }
+astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
 {
   line = $0; off = 0
   while (match(line, /#[0-9a-fA-F]+/)) {
@@ -338,24 +513,34 @@ md {
     if (prev == "{" && after ~ /^}/) continue
     # Unquoted fragment attribute: href=#abc.
     if (lb ~ /(href|link|url)=$/) continue
+    # Reference to an element by id: url(#abc), url("#abc").
+    if (lb ~ /url\([ \t]*["']?$/) continue
 
-    if (prev == "\"" || prev == "'" || prev == "`") {
+    quoted = (prev == "\"" || prev == "'" || prev == "`")
+    if (quoted) {
       # A quoted fragment or selector, not a color: href="#abc",
-      # link: '#abc', querySelector('#abc').
+      # href={"#abc"}, link: '#abc', querySelector('#abc').
       pre = substr(lb, 1, length(lb) - 1)
-      if (pre ~ /(^|[^a-z0-9_])(href|link|slug|url|hash|anchor|selector)[ \t]*[=:]+[ \t]*$/) continue
+      if (pre ~ /(^|[^a-z0-9_])(href|link|slug|url|hash|anchor|selector)[ \t]*[=:]+[ \t]*[{(]?[ \t]*$/) continue
       if (pre ~ /(queryselector|queryselectorall|closest|matches|\$)\([ \t]*$/) continue
-    } else {
-      # Issue or pull request reference in prose: #123, #1234.
-      if (md && tok ~ /^#[0-9]+$/ &&
-          lb !~ /(color|background|fill|stroke|border|outline|shadow|accent)[a-z-]*[ \t]*:[ \t]*$/) continue
+    }
 
-      if (js) {
-        # Private class member: `#abc = 1;`, `static #abc() {`.
-        m = before
-        gsub(/(static|get|set|async|readonly|private|public|protected|declare|accessor|override)[ \t]+/, "", m)
-        if (m ~ /^[ \t]*$/) continue
-      } else {
+    # 3 or 4 decimal digits: an issue reference unless a color is plainly meant.
+    refshape = (tok ~ /^#[0-9]+$/ && n <= 4)
+    property = (lb ~ /(color|background|fill|stroke|border|outline|shadow|accent)[a-z-]*[ \t]*:[ \t]*$/)
+    styleattr = (lb ~ /style[ \t]*=[ \t]*"[^"]*$/ || lb ~ /style[ \t]*=[ \t]*'[^']*$/)
+    # After a CSS value: `1px solid #333`, `0 0 4px #000`.
+    value = (lb ~ /(solid|dashed|dotted|double|inset|[0-9.]+(px|em|rem|%))[ \t]+$/)
+
+    if (js || frontmatter) where = "js"
+    else if (css || inside(lb, instyle, "<style", "</style")) where = "css"
+    else if (inside(lb, inscript, "<script", "</script")) where = "js"
+    else where = "markup"
+
+    if (where == "css") {
+      # In a comment: /* fixes #142 */, /* was #34d3e8 */.
+      if (inside(before, csscomment, "/*", "*/")) continue
+      if (!quoted) {
         # CSS id selector: `#abc {`, `nav #abc a {`, or a line of a selector
         # list, `nav #abc a,`. The last form also matches one line of a
         # multi-line value list (`#fff 0%,`); the list's other lines, which
@@ -370,9 +555,40 @@ md {
           } else if (before !~ /[:(]/ && after ~ /^[^;:(){}]*,[ \t]*$/) continue
         }
       }
+    } else if (where == "js") {
+      st = jsstate(before, jsblock)
+      # In a comment: // see #123, /* #abc */.
+      if (st == "comment") continue
+      if (!quoted) {
+        if (st == "str") {
+          # Inside a longer string: '1px solid #fff' is a color, 'see #123'
+          # is not.
+          if (refshape && !property && !styleattr && !value) continue
+        } else {
+          # Outside a string a script has no colors: `#abc = 1;` and
+          # `class A { #abc = 1; }` are private members. The exception is a
+          # line of CSS in a template literal: `color: #fff;`.
+          if (lb !~ /(^|[;{ \t])[a-z-]+[ \t]*:[ \t]*[^;{}:]*$/) continue
+        }
+      }
+    } else {
+      if (!quoted && prev != "=" && !styleattr && refshape && !property && !value) continue
     }
 
     printf "::error file=%s,line=%d::hex-color: hard-coded hex color %s; use a CSS custom property from mif-brand.css\n", esc(fname), FNR, tok
+  }
+
+  # Carry the block state to the next line.
+  low = tolower($0)
+  if (js || frontmatter) {
+    jsstate($0, jsblock); jsblock = jsend
+  } else {
+    wasstyle = (css || instyle)
+    instyle = inside(low, instyle, "<style", "</style")
+    inscript = inside(low, inscript, "<script", "</script")
+    if (css || instyle) csscomment = inside($0, (wasstyle ? csscomment : 0), "/*", "*/")
+    else csscomment = 0
+    if (inscript) { jsstate($0, jsblock); jsblock = jsend } else jsblock = 0
   }
 }
 AWK
@@ -381,7 +597,7 @@ AWK
 check_hex_color() {
   grep -E '^(site/)?src/' "${tmp}/files" |
     grep -Ei '\.(astro|css|md|mdx|ts|tsx|js|jsx|mjs|html)$' |
-    grep -Ev '(^|/)(dist|node_modules|brand)/' |
+    grep -Ev '(^|/)(dist|node_modules)/' |
     grep -Ev '(^|/)(mif-brand\.css|tokens\.json)$' |
     existing >"${tmp}/hex-files" || true
   write_hex_awk
@@ -412,7 +628,10 @@ FNR == 1 { fence = ""; flen = 0; fname = FILENAME; sub(/^\.\//, "", fname) }
   t = $0; sub(/^[ \t>]*/, "", t)
   c = substr(t, 1, 1)
   if (fence == "") {
-    if ((c == "`" || c == "~") && runlen(t, c) >= 3) { fence = c; flen = runlen(t, c); next }
+    # CommonMark: a backtick fence has no backtick in its info string, so
+    # ```inline``` code is a code span and opens nothing.
+    if ((c == "`" || c == "~") && runlen(t, c) >= 3 &&
+        !(c == "`" && index(substr(t, runlen(t, c) + 1), "`") > 0)) { fence = c; flen = runlen(t, c); next }
   } else {
     if (c == fence && runlen(t, c) >= flen) {
       rest = substr(t, runlen(t, c) + 1)
@@ -450,7 +669,8 @@ check_banned_word() {
   [ -s "${tmp}/banned-files" ] || return 0
   write_banned_awk
   sed 's|^|./|' "${tmp}/banned-files" | tr '\n' '\0' |
-    xargs -0 awk -v words="${banned_words}" -f "${tmp}/banned.awk" "${banned_words}" >>"${findings}"
+    xargs -0 awk -v words="${banned_words}" -f "${tmp}/banned.awk" "${banned_words}" >>"${findings}" ||
+    die "awk failed while scanning files"
 }
 
 # ---- 4. adr-location ---------------------------------------------------------
@@ -468,9 +688,12 @@ check_adr_location() {
   done < <(grep -E '^docs/adr/' "${tmp}/files" |
     grep -Ev '^docs/adr/(README\.md|ADR-[0-9]{3}-[a-z0-9]+(-[a-z0-9]+)*\.md)$' || true)
 
-  # Decision-record folders anywhere else. One finding per folder, on its
-  # first tracked file.
+  # Decision-record folders anywhere else: a folder named adr, adrs or
+  # decisions that holds Markdown. A folder of that name holding only code
+  # (src/decisions/engine.ts) is not a set of records. One finding per folder,
+  # on its first tracked Markdown file.
   grep -Ev "${ignored}" "${tmp}/files" | grep -Ev '^docs/adr/' |
+    grep -Ei '\.(md|mdx)$' |
     awk -F/ '
       function esc(s) { gsub(/%/, "%25", s); gsub(/,/, "%2C", s); gsub(/:/, "%3A", s); return s }
       {

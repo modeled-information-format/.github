@@ -30,7 +30,13 @@ name: brand-sync
 # pull-requests:write on its one target, and not the App's actions:write.
 #
 # The pull request is left for the target's own checks and a maintainer: this
-# workflow approves nothing and merges nothing.
+# workflow approves nothing and merges nothing. It does close its own pull
+# request, and delete its branch, when the target's default branch already
+# holds the canonical file: a sync for a canonical commit that was since
+# reverted must not stay open and mergeable.
+#
+# The two `run:` scripts below are tested by brand/tests/workflow-tests.sh,
+# which runs them as written against a stub `gh` and a local git remote.
 
 "on":
   push:
@@ -105,10 +111,22 @@ jobs:
             fi
             locks=""
             for lock in src/styles/mif-brand.css.lock site/src/styles/mif-brand.css.lock; do
-              # No ref: the contents API reads the default branch.
-              if gh api "repos/${repo}/contents/${lock}" --jq '.path' >/dev/null 2>&1; then
-                locks="${locks:+${locks} }${lock}"
-              fi
+              # No ref: the contents API reads the default branch. Only a 404
+              # means "no lock file". Any other answer (403 for a rate limit or
+              # a missing permission, 5xx, none at all) fails the run: read as
+              # "no lock file" it would drop the repository from the sync
+              # without a word. `gh api -i` prints the status line first and
+              # exits non-zero on 4xx/5xx, hence `|| true`.
+              status="$(gh api -i "repos/${repo}/contents/${lock}" 2>/dev/null |
+                awk 'NR == 1 { print $2 }' || true)"
+              case "${status}" in
+                200) locks="${locks:+${locks} }${lock}" ;;
+                404) ;;
+                *)
+                  echo "::error::${repo}: reading ${lock} returned HTTP ${status:-(no response)}, not 200 or 404 — cannot tell whether this repository holds a lock file"
+                  exit 1
+                  ;;
+              esac
             done
             [ -n "${locks}" ] || continue
             echo "discovered site repository: ${repo} (${locks})"
@@ -201,8 +219,45 @@ jobs:
               "${SOURCE}" "${COMMIT}" "${sha256}" > "${lock}"
             changed+=("${copy}" "${lock}")
           done
+          # The open sync pull request, if there is one: this repository's
+          # own branch, never a fork's branch of the same name.
+          open_pr() {
+            gh pr list --repo "${REPO}" --head "${branch}" --state open \
+              --json number,isCrossRepository \
+              --jq '[.[] | select(.isCrossRepository | not)][0].number // empty'
+          }
+
           if [ "${#changed[@]}" -eq 0 ]; then
-            echo "::notice::${REPO} is already in sync with ${SOURCE}@${COMMIT} — nothing to do"
+            echo "::notice::${REPO} is already in sync with ${SOURCE}@${COMMIT} — nothing to copy"
+            # A sync branch left over from an earlier canonical commit is now
+            # stale: the canonical file was reverted, or its change reached
+            # the default branch another way. Left open, its pull request
+            # could still be merged and would put the old stylesheet back.
+            # Close it, saying why, and delete the branch.
+            pr="$(open_pr)"
+            rc=0
+            git ls-remote --exit-code --heads origin "refs/heads/${branch}" >/dev/null || rc=$?
+            case "${rc}" in
+              0) has_branch=1 ;;
+              2) has_branch=0 ;;
+              *)
+                echo "::error::${REPO}: cannot list the remote branches (git ls-remote exited ${rc})"
+                exit 1
+                ;;
+            esac
+            if [ "${DRY_RUN}" = "true" ]; then
+              [ -z "${pr}" ] || echo "::notice::dry run — ${REPO}: stale pull request #${pr} would be closed"
+              [ "${has_branch}" -eq 0 ] || echo "::notice::dry run — ${REPO}: stale branch ${branch} would be deleted"
+              exit 0
+            fi
+            if [ -n "${pr}" ]; then
+              gh pr close "${pr}" --repo "${REPO}" --comment "Closed by the \`brand-sync\` workflow in \`${SOURCE}\`: the default branch (\`${BASE}\`) already holds the canonical \`brand/mif-brand.css\` as of ${SOURCE}@${COMMIT} (sha256 \`${sha256}\`), so the change this pull request carries is out of date. Either the canonical file was changed back, or the same change was merged another way. Merging this would put an old stylesheet back, so the branch \`${branch}\` is deleted too. A new pull request is opened when the canonical file next differs from this repository's copy."
+              echo "::notice::${REPO}: closed stale pull request #${pr}"
+            fi
+            if [ "${has_branch}" -eq 1 ]; then
+              git push origin --delete "${branch}"
+              echo "::notice::${REPO}: deleted stale branch ${branch}"
+            fi
             exit 0
           fi
 
@@ -244,7 +299,7 @@ jobs:
             echo "Opened by the \`brand-sync\` workflow in \`${SOURCE}\`."
           } > "${RUNNER_TEMP}/body.md"
 
-          pr="$(gh pr list --repo "${REPO}" --head "${branch}" --state open --json number --jq '.[0].number // empty')"
+          pr="$(open_pr)"
           if [ -n "${pr}" ]; then
             gh api --method PATCH "repos/${REPO}/pulls/${pr}" \
               -f title="${title}" -F body="@${RUNNER_TEMP}/body.md" --jq '.html_url'

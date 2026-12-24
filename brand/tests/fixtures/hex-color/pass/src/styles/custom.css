@@ -9,3 +9,8 @@ nav #bed a,
 #cafe,
 #dead { display: none; }
 a[href="#deed"] { text-decoration: none; }
+/* fixes #142 */
+.mask { mask: url(#fade); clip-path: url("#clip"); }
+/*
+  A comment over several lines: see #123, was #34d3e8.
+*/

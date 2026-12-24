@@ -32,8 +32,13 @@
 # script from the pull request itself.
 #
 # The canonical stylesheet at a lock's commit is read from this (public)
-# repository through the GitHub API with the run's own token. No App token and
-# no third-party action is used, so this reusable needs no allow-list entry.
+# repository through the GitHub API with the run's own token, and only after
+# the compare API confirms the commit is on this repository's default branch:
+# a commit of an unmerged branch or of a fork is served like any other, and a
+# lock that names one must fail. The script's offline hooks
+# (STYLE_GATE_CANONICAL_*) skip or redirect that check, so the run step sets
+# them empty: a caller cannot switch it off. No App token and no third-party
+# action is used, so this reusable needs no allow-list entry.
 #
 # Caller MUST pin this workflow by full commit SHA.
 #
@@ -121,8 +126,14 @@ jobs:
       - name: Run style-gate
         env:
           # Reads brand/mif-brand.css at a lock's commit from the public
-          # .github repository; nothing else.
+          # .github repository, and asks whether that commit is on its
+          # default branch; nothing else.
           GH_TOKEN: ${{ github.token }}
+          # The offline test hooks, off: in CI the lock's commit is always
+          # checked against the real default branch.
+          STYLE_GATE_CANONICAL_FILE: ''
+          STYLE_GATE_CANONICAL_GIT: ''
+          STYLE_GATE_CANONICAL_BRANCH: ''
           LOCAL_GATE: ${{ inputs.local-gate }}
           ONLY: ${{ inputs.only }}
         run: |

@@ -15,6 +15,15 @@
 # brand-css-copy fixtures compare against fixtures/brand-css-copy/canonical.css
 # through STYLE_GATE_CANONICAL_FILE.
 #
+# After the fixture trees come the tests that need more than a tree:
+#
+#   - a lock's commit must be on the canonical default branch. Tested twice,
+#     offline: against a local canonical clone made here, with a merged and an
+#     unmerged commit (STYLE_GATE_CANONICAL_GIT), and against the GitHub API
+#     path with a stand-in `curl` that answers the compare request.
+#   - brand/tests/workflow-tests.sh: the two shell scripts inside
+#     .github/workflows/brand-sync.yml, run as written against a stub `gh`.
+#
 # Usage: bash brand/tests/run.sh
 
 set -euo pipefail
@@ -59,14 +68,34 @@ prepare() {
 }
 
 # run_gate <repo> <args...>: run the gate with a clean environment; the output
-# goes to ${work}/out and the exit code to the variable `code`.
+# goes to ${work}/out and the exit code to the variable `code`. The canonical
+# stylesheet is the fixture file unless `gate_env` holds other settings (as
+# NAME=value words), in which case those are used instead.
+gate_env=()
 run_gate() {
   local repo="$1"
   shift
   code=0
-  env -u GITHUB_REPOSITORY -u GH_TOKEN -u GITHUB_TOKEN -u STYLE_GATE_CANONICAL_GIT \
-    -u STYLE_GATE_BANNED_WORDS STYLE_GATE_CANONICAL_FILE="${canonical}" \
+  if [ "${#gate_env[@]}" -eq 0 ]; then
+    gate_env=("STYLE_GATE_CANONICAL_FILE=${canonical}")
+  fi
+  env -u GITHUB_REPOSITORY -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_API_URL \
+    -u STYLE_GATE_CANONICAL_FILE -u STYLE_GATE_CANONICAL_GIT -u STYLE_GATE_CANONICAL_BRANCH \
+    -u STYLE_GATE_BANNED_WORDS "${gate_env[@]}" \
     bash "${gate}" "$@" "${repo}" >"${work}/out" 2>&1 || code=$?
+  gate_env=()
+}
+
+# expect_gate <label> <exit code> <text the output must hold, or ''>: check the
+# last run_gate.
+expect_gate() {
+  if [ "${code}" -ne "$2" ]; then
+    not_ok "$1" "exit code ${code}, expected $2" "$(cat "${work}/out")"
+  elif [ -n "$3" ] && ! grep -Fq -- "$3" "${work}/out"; then
+    not_ok "$1" "the output does not hold: $3" "$(cat "${work}/out")"
+  else
+    ok "$1"
+  fi
 }
 
 for rule_dir in "${fixtures}"/*/; do
@@ -185,6 +214,149 @@ if [ "${code}" -eq 2 ]; then
   ok "a folder that is not a git repository exits 2"
 else
   not_ok "a folder that is not a git repository exits 2" "exit code ${code}" "$(cat "${work}/out")"
+fi
+
+# --- a lock's commit must be on the canonical default branch -------------------
+
+git_quiet() {
+  git -c user.name=style-gate-tests -c user.email=style-gate-tests@example.invalid \
+    -c commit.gpgsign=false "$@" >/dev/null
+}
+
+# A local canonical repository: `main` holds the fixture stylesheet (commit
+# $merged); the branch `unmerged` changes it (commit $unmerged) and was never
+# merged.
+cg="${work}/canonical-git"
+mkdir -p "${cg}/brand"
+git -C "${cg}" init -q
+git -C "${cg}" symbolic-ref HEAD refs/heads/main
+cp "${canonical}" "${cg}/brand/mif-brand.css"
+git -C "${cg}" add -A
+git_quiet -C "${cg}" commit -q -m "canonical stylesheet"
+merged="$(git -C "${cg}" rev-parse HEAD)"
+git -C "${cg}" checkout -q -b unmerged
+printf ':root { --mif-machine: #ff00ff; }\n' >"${cg}/brand/mif-brand.css"
+git -C "${cg}" add -A
+git_quiet -C "${cg}" commit -q -m "a change nobody merged"
+unmerged="$(git -C "${cg}" rev-parse HEAD)"
+cp "${cg}/brand/mif-brand.css" "${work}/unmerged.css"
+git -C "${cg}" checkout -q main
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+# make_site <dir> <stylesheet> <commit>: a site repository whose copy is the
+# stylesheet and whose lock records the commit, with a correct sha256.
+make_site() {
+  mkdir -p "$1/src/styles"
+  cp "$2" "$1/src/styles/mif-brand.css"
+  printf '{\n  "source": "modeled-information-format/.github",\n  "path": "brand/mif-brand.css",\n  "commit": "%s",\n  "sha256": "%s"\n}\n' \
+    "$3" "$(sha256_of "$2")" >"$1/src/styles/mif-brand.css.lock"
+  git -C "$1" init -q
+  git -C "$1" add -A -f
+}
+
+make_site "${work}/site-merged" "${canonical}" "${merged}"
+make_site "${work}/site-unmerged" "${work}/unmerged.css" "${unmerged}"
+make_site "${work}/site-unknown" "${canonical}" "0123456789abcdef0123456789abcdef01234567"
+
+gate_env=("STYLE_GATE_CANONICAL_GIT=${cg}")
+run_gate "${work}/site-merged" --only brand-css-copy
+expect_gate "local clone: a lock that records a merged commit passes" 0 ""
+
+# The copy and the lock agree with each other and with the file at the commit:
+# only the commit's place in history is wrong.
+gate_env=("STYLE_GATE_CANONICAL_GIT=${cg}")
+run_gate "${work}/site-unmerged" --only brand-css-copy
+expect_gate "local clone: a lock that records an unmerged commit fails" 1 \
+  "::error file=src/styles/mif-brand.css.lock,line=4::brand-css-copy: commit ${unmerged} is not on the default branch (main)"
+
+gate_env=("STYLE_GATE_CANONICAL_GIT=${cg}" "STYLE_GATE_CANONICAL_BRANCH=unmerged")
+run_gate "${work}/site-unmerged" --only brand-css-copy
+expect_gate "local clone: naming the branch lets an unmerged commit be tried" 0 ""
+
+gate_env=("STYLE_GATE_CANONICAL_GIT=${cg}" "STYLE_GATE_CANONICAL_BRANCH=no-such-branch")
+run_gate "${work}/site-merged" --only brand-css-copy
+expect_gate "local clone: a named branch that does not exist fails" 1 "cannot verify that commit ${merged}"
+
+gate_env=("STYLE_GATE_CANONICAL_GIT=${cg}")
+run_gate "${work}/site-unknown" --only brand-css-copy
+expect_gate "local clone: a commit the clone does not hold fails" 1 "cannot verify that commit 0123456789abcdef0123456789abcdef01234567"
+
+# The GitHub API path, with a stand-in curl: it answers the repository, compare
+# and contents requests the gate makes, and records every URL asked for.
+mkdir -p "${work}/bin"
+cat >"${work}/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+# Stand-in for curl in the style-gate tests. FAKE_COMPARE is the status the
+# compare request answers with, or `error` for an HTTP failure.
+set -euo pipefail
+dest=""
+url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) dest="$2"; shift 2 ;;
+    -H | --retry) shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+echo "${url}" >>"${FAKE_CURL_LOG}"
+case "${url}" in
+  https://api.github.com/repos/modeled-information-format/.github)
+    printf '{\n  "name": ".github",\n  "default_branch": "main"\n}\n' >"${dest}"
+    ;;
+  https://api.github.com/repos/modeled-information-format/.github/compare/main...*)
+    [ "${FAKE_COMPARE}" != "error" ] || exit 22
+    # A file's own "status" comes first, as a trap for a careless reader.
+    printf '{\n  "files": [{"status": "modified"}],\n  "status": "%s",\n  "ahead_by": 0\n}\n' "${FAKE_COMPARE}" >"${dest}"
+    ;;
+  https://api.github.com/repos/modeled-information-format/.github/contents/brand/mif-brand.css\?ref=*)
+    cp "${FAKE_CANONICAL}" "${dest}"
+    ;;
+  *)
+    exit 22
+    ;;
+esac
+STUB
+chmod +x "${work}/bin/curl"
+
+for status in behind identical; do
+  : >"${work}/curl.log"
+  gate_env=("PATH=${work}/bin:${PATH}" "FAKE_COMPARE=${status}" "FAKE_CANONICAL=${canonical}" "FAKE_CURL_LOG=${work}/curl.log")
+  run_gate "${work}/site-merged" --only brand-css-copy
+  expect_gate "GitHub API: compare status '${status}' passes" 0 ""
+done
+for status in ahead diverged; do
+  : >"${work}/curl.log"
+  gate_env=("PATH=${work}/bin:${PATH}" "FAKE_COMPARE=${status}" "FAKE_CANONICAL=${work}/unmerged.css" "FAKE_CURL_LOG=${work}/curl.log")
+  run_gate "${work}/site-unmerged" --only brand-css-copy
+  expect_gate "GitHub API: compare status '${status}' fails" 1 \
+    "::error file=src/styles/mif-brand.css.lock,line=4::brand-css-copy: commit ${unmerged} is not on the default branch (main)"
+  if grep -q '/contents/' "${work}/curl.log"; then
+    not_ok "GitHub API: the file at a commit that is '${status}' is never fetched" "$(cat "${work}/curl.log")"
+  else
+    ok "GitHub API: the file at a commit that is '${status}' is never fetched"
+  fi
+done
+: >"${work}/curl.log"
+gate_env=("PATH=${work}/bin:${PATH}" "FAKE_COMPARE=error" "FAKE_CANONICAL=${canonical}" "FAKE_CURL_LOG=${work}/curl.log")
+run_gate "${work}/site-merged" --only brand-css-copy
+expect_gate "GitHub API: a failed compare request fails the check, it does not pass it" 1 \
+  "cannot verify that commit ${merged}"
+
+# --- the scripts inside brand-sync.yml ------------------------------------------
+
+echo
+if bash "${here}/workflow-tests.sh"; then
+  ok "workflow-tests.sh"
+else
+  not_ok "workflow-tests.sh" "see its output above"
 fi
 
 echo

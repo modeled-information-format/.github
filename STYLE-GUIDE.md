@@ -31,10 +31,10 @@ value. Do not copy a value out of them into another document.
 
 | File | What it holds |
 | --- | --- |
-| [`.github/skills/mif-brand/SKILL.md`](.github/skills/mif-brand/SKILL.md) | The working summary: color roles, type, spacing, voice, logo rules |
-| [`.github/skills/mif-brand/references/BRAND.md`](.github/skills/mif-brand/references/BRAND.md) | The full brand reference: name, voice, logo usage |
-| [`.github/skills/mif-brand/references/tokens.json`](.github/skills/mif-brand/references/tokens.json) | Every color, type step, space and radius, dark and light |
-| [`.github/skills/mif-brand/assets/`](.github/skills/mif-brand/assets/) | The chevron-M logo, the favicon and the social preview image |
+| [`brand/skill/SKILL.md`](brand/skill/SKILL.md) | The working summary: color roles, type, spacing, voice, logo rules |
+| [`brand/skill/references/BRAND.md`](brand/skill/references/BRAND.md) | The full brand reference: name, voice, logo usage |
+| [`brand/skill/references/tokens.json`](brand/skill/references/tokens.json) | Every color, type step, space and radius, dark and light |
+| [`brand/skill/assets/`](brand/skill/assets/) | The chevron-M logo, the favicon and the social preview image |
 | [`brand/mif-brand.css`](brand/mif-brand.css) | The canonical stylesheet for sites |
 
 ### The stylesheet
@@ -139,8 +139,8 @@ Checked by: review.
 ### Voice
 
 Write in the brand voice. The rules and their reasons are in the voice
-sections of [`SKILL.md`](.github/skills/mif-brand/SKILL.md) and
-[`BRAND.md`](.github/skills/mif-brand/references/BRAND.md). In short: short
+sections of [`SKILL.md`](brand/skill/SKILL.md) and
+[`BRAND.md`](brand/skill/references/BRAND.md). In short: short
 declarative sentences, precise nouns defined once, no vendor language, and
 the cost of a choice stated plainly.
 
@@ -346,7 +346,7 @@ names the file, the line and the rule broken.
 
 | Check | Fails when |
 | --- | --- |
-| Stylesheet copy | A copy of `mif-brand.css` differs from the canonical file at the commit its lock file names |
+| Stylesheet copy | A copy of `mif-brand.css` differs from the canonical file at the commit its lock file names, or that commit is not on this repository's default branch |
 | Hex colors | A hard-coded hex color appears in a site source file other than `mif-brand.css` |
 | Banned words | A term from `brand/banned-words.txt` appears |
 | Decision records | A record sits outside `docs/adr`, or is misnamed |

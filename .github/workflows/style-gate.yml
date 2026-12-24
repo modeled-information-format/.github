@@ -5,8 +5,11 @@
 #                     `local-gate: true`, so a pull request that changes
 #                     brand/style-gate.sh is checked by its own version of it.
 #   style-gate-tests  runs ShellCheck (preinstalled on the runner) on the gate
-#                     and its test runner, then brand/tests/run.sh: one passing
-#                     and at least one failing fixture tree per rule, offline.
+#                     and its tests, then brand/tests/run.sh, offline: one
+#                     passing and at least one failing fixture tree per rule,
+#                     the check that a lock's commit is on the default branch,
+#                     and the shell scripts inside brand-sync.yml, run as
+#                     written against a stub `gh` (workflow-tests.sh).
 #
 # Other repositories call the reusable instead; see its header for usage.
 name: style-gate-ci
@@ -43,7 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           shellcheck --version
-          shellcheck brand/style-gate.sh brand/tests/run.sh
+          shellcheck brand/style-gate.sh brand/tests/run.sh brand/tests/workflow-tests.sh
       - name: Run the fixture tests
         run: |
           set -euo pipefail

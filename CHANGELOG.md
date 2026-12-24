@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **[Brand]**: the `mif-brand` skill at `.github/skills/mif-brand/`, moved in
+- **[Brand]**: the `mif-brand` skill at `brand/skill/`, moved in
   unchanged with its tokens (`references/tokens.json`), brand reference
   (`references/BRAND.md`) and logo, favicon and social preview assets.
 - **[Brand]**: the canonical Starlight stylesheet `brand/mif-brand.css`, one

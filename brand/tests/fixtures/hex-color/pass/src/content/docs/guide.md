@@ -24,3 +24,7 @@ a { color: #34d3e8; }
 ~~~text
 border: 1px solid #0a0d13;
 ~~~
+
+```inline``` code is a code span, not a fence, and so is ```another```.
+
+Still prose after the span: see #123.

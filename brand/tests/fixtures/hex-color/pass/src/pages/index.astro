@@ -1,8 +1,17 @@
 ---
+// Frontmatter is script: see #456.
+class Flag { #abc = 1; }
 const title = 'Home';
 ---
 <a href="#abc">{title}</a>
-<svg><use xlink:href="#fab" /></svg>
+<a href={"#fade"}>Jump</a>
+<p>Tracked in issue #123</p>
+<svg><use xlink:href="#fab" /><rect fill="url(#fade)" /></svg>
+<script>
+  // see #789
+  class Counter { #bad = 0; }
+</script>
 <style>
+  /* fixes #142 */
   #bed { color: var(--mif-human); }
 </style>
