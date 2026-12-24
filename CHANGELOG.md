@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **[Style gate]**: the hex-color, banned-word and docs-folders rules read
+  site pages reached through a tracked `src/content/docs` link, such as a
+  repository's `docs/` folder. A link that points outside the repository
+  fails the check. In Markdown, a hex value in an inline code span is data
+  and is not flagged; a tracker number such as `Discussion #151372` is not
+  read as a color.
+
 ### Added
 
 - **[Brand]**: the `mif-brand` skill at `brand/skill/`, moved in

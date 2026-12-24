@@ -28,3 +28,11 @@ border: 1px solid #0a0d13;
 ```inline``` code is a code span, not a fence, and so is ```another```.
 
 Still prose after the span: see #123.
+
+The accent is `#34D3E8`; with alpha, ``#34D3E880``. In a table:
+
+| Token | Value |
+| --- | --- |
+| human | `#F5B642` |
+
+GitHub Community Discussion #151372 explains it; this fixes #100200.

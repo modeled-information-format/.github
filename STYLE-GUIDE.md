@@ -86,8 +86,18 @@ stylesheet defines, so the mark follows the theme.
 Inherited from: `mif-retrieval`, whose home page mark is drawn with classes
 and variables. The brand skill states the same rule.
 
-Checked by: `style-gate`. The check does not read the brand tokens file, SVG
-and image assets, or build output such as a committed `dist/`.
+Checked by: `style-gate`. The check reads the tracked files under `src/` and
+`site/src/`. Where `src/content/docs` or `site/src/content/docs` is a tracked
+symbolic link to a folder in the same repository, such as `docs/`, it reads
+that folder as site content too, and reports a finding at the file's real
+path. A link that points outside the repository fails the check. The check
+does not read the brand tokens file, SVG and image assets, or build output
+such as a committed `dist/`.
+
+In Markdown and MDX, a hex value in a fenced code block or in an inline code
+span (`` `#34D3E8` ``) is data and is not flagged, so a reference page can
+document colors. A hex value in a style attribute, a `<style>` block, an SVG
+or HTML attribute, or bare prose is flagged.
 
 ### Logo and favicon
 
@@ -347,7 +357,7 @@ names the file, the line and the rule broken.
 | Check | Fails when |
 | --- | --- |
 | Stylesheet copy | A copy of `mif-brand.css` differs from the canonical file at the commit its lock file names, or that commit is not on this repository's default branch |
-| Hex colors | A hard-coded hex color appears in a site source file other than `mif-brand.css` |
+| Hex colors | A hard-coded hex color appears in a site source file other than `mif-brand.css`, including pages reached through a `src/content/docs` link; fenced code and inline code spans in Markdown are exempt |
 | Banned words | A term from `brand/banned-words.txt` appears |
 | Decision records | A record sits outside `docs/adr`, or is misnamed |
 | Docs folders | A Diataxis folder has another name, or is empty |

@@ -17,6 +17,8 @@
 #                    canonical file at the commit the lock records, and that
 #                    commit is on the canonical repository's default branch
 #   hex-color        no hard-coded hex color in site source outside mif-brand.css
+#                    (in Markdown, fenced code and inline code spans are data
+#                    and are not read)
 #   banned-word      no banned word in README.md or docs prose
 #   adr-location     decision records live at docs/adr/ADR-NNN-kebab-title.md
 #   docs-folders     the Diataxis folders are named tutorials, how-to,
@@ -386,6 +388,106 @@ check_brand_css_copy() {
   done
 }
 
+# ---- site content behind a link ----------------------------------------------
+
+# Several sites keep their pages in docs/ and track `src/content/docs` (or
+# `site/src/content/docs`) as a symbolic link to it. git lists such a link as
+# one entry, so the pages are not under src/ in the file list. This resolves
+# each tracked link, inside the repository only, to the folder it names:
+#
+#   ${tmp}/content-roots   one resolved folder per line
+#   ${tmp}/link-errors     `<link><TAB><message>` for a link that is refused
+#
+# A link is refused when its target is absolute, climbs out of the repository,
+# is the repository root, passes through another tracked link, or holds no
+# tracked file. The target is read from the index, not the work tree, and is
+# resolved by its text alone: nothing outside the repository is ever opened.
+resolve_content_links() {
+  local link target resolved prefix bad tab
+  [ ! -f "${tmp}/content-roots" ] || return 0
+  tab="$(printf '\t')"
+  : >"${tmp}/content-roots"
+  : >"${tmp}/link-errors"
+  git -c core.quotePath=false ls-files -s |
+    awk -F'\t' '{ split($1, m, " "); if (m[1] == "120000") print $2 }' >"${tmp}/links"
+  for link in src/content/docs site/src/content/docs; do
+    grep -Fxq -- "${link}" "${tmp}/links" || continue
+    target="$(git cat-file blob ":${link}")"
+    case "${target}" in
+      /*)
+        printf '%s%sthe link %s points outside the repository (to the absolute path %s); site content must be tracked in this repository\n' \
+          "${link}" "${tab}" "${link}" "${target}" >>"${tmp}/link-errors"
+        continue
+        ;;
+    esac
+    resolved="$(printf '%s/%s\n' "$(dirname "${link}")" "${target}" | awk -F/ '
+      {
+        n = 0
+        for (i = 1; i <= NF; i++) {
+          if ($i == "" || $i == ".") continue
+          if ($i == "..") { if (n == 0) { print "//outside"; exit } n--; continue }
+          part[++n] = $i
+        }
+        out = ""
+        for (i = 1; i <= n; i++) out = out (i > 1 ? "/" : "") part[i]
+        print out
+      }')"
+    if [ "${resolved}" = "//outside" ]; then
+      printf '%s%sthe link %s points outside the repository (to %s); site content must be tracked in this repository\n' \
+        "${link}" "${tab}" "${link}" "${target}" >>"${tmp}/link-errors"
+      continue
+    fi
+    if [ -z "${resolved}" ]; then
+      printf '%s%sthe link %s points at the repository root (%s), not at a folder of pages\n' \
+        "${link}" "${tab}" "${link}" "${target}" >>"${tmp}/link-errors"
+      continue
+    fi
+    # The folder, or a folder above it, is itself a link: where that leads is
+    # not followed.
+    bad=""
+    prefix="${resolved}"
+    while :; do
+      if grep -Fxq -- "${prefix}" "${tmp}/links"; then bad="${prefix}"; fi
+      case "${prefix}" in
+        */*) prefix="${prefix%/*}" ;;
+        *) break ;;
+      esac
+    done
+    if [ -n "${bad}" ]; then
+      printf '%s%sthe link %s points through another link (%s); point it at the folder that holds the pages\n' \
+        "${link}" "${tab}" "${link}" "${bad}" >>"${tmp}/link-errors"
+      continue
+    fi
+    if ! awk -v root="${resolved}/" 'index($0, root) == 1 { found = 1; exit } END { exit !found }' "${tmp}/files"; then
+      printf '%s%sthe link %s points at %s, which holds no tracked file\n' \
+        "${link}" "${tab}" "${link}" "${resolved}" >>"${tmp}/link-errors"
+      continue
+    fi
+    printf '%s\n' "${resolved}" >>"${tmp}/content-roots"
+  done
+}
+
+# report_link_errors <rule-id>: report the refused links, once per run, under
+# the first rule that needs them.
+report_link_errors() {
+  local link message
+  [ ! -f "${tmp}/link-errors-reported" ] || return 0
+  : >"${tmp}/link-errors-reported"
+  while IFS="$(printf '\t')" read -r link message; do
+    [ -n "${link}" ] || continue
+    fail "${link}" 1 "$1" "${message}"
+  done <"${tmp}/link-errors"
+}
+
+# linked_files: the tracked files under the resolved folders, one per line.
+linked_files() {
+  local root
+  while IFS= read -r root; do
+    [ -n "${root}" ] || continue
+    awk -v root="${root}/" 'index($0, root) == 1' "${tmp}/files"
+  done <"${tmp}/content-roots"
+}
+
 # ---- 2. hex-color ------------------------------------------------------------
 
 write_hex_awk() {
@@ -407,7 +509,8 @@ write_hex_awk() {
 # reference looks like. Outside css it is a color only where a color is
 # plainly meant: in quotes, in a style attribute, after `=`, after a CSS
 # property name such as `color:`, or after a CSS value such as `1px solid`.
-# 6 and 8 digits are always a color.
+# 6 and 8 decimal digits are a color too, except right after a word that names
+# a tracker item (`Discussion #151372`): tracker numbers reach six digits.
 function esc(s) {
   gsub(/%/, "%25", s); gsub(/,/, "%2C", s); gsub(/:/, "%3A", s)
   return s
@@ -428,6 +531,28 @@ function inside(s, carry, opener, closer,    o, c) {
   o = lastidx(s, opener); c = lastidx(s, closer)
   if (o == 0 && c == 0) return carry
   return (o > c) ? 1 : 0
+}
+# Is the text between `before` and `after` inside a Markdown code span that
+# opens and closes on this line? A span opens with a run of backticks and
+# closes with a run of the same length; a run with no partner is plain text.
+function incodespan(before, after,    i, n, k, open, rest) {
+  n = length(before); open = 0; i = 1
+  while (i <= n) {
+    if (substr(before, i, 1) != "`") { i++; continue }
+    k = runlen(substr(before, i), "`")
+    if (open == 0) open = k
+    else if (open == k) open = 0
+    i += k
+  }
+  if (open == 0) return 0
+  rest = after; n = length(rest); i = 1
+  while (i <= n) {
+    if (substr(rest, i, 1) != "`") { i++; continue }
+    k = runlen(substr(rest, i), "`")
+    if (k == open) return 1
+    i += k
+  }
+  return 0
 }
 # Where script text s ends: "code", "str" (in a string literal) or "comment".
 # block says whether s starts inside a block comment; jsend says whether it
@@ -516,6 +641,16 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
     # Reference to an element by id: url(#abc), url("#abc").
     if (lb ~ /url\([ \t]*["']?$/) continue
 
+    if (js || frontmatter) where = "js"
+    else if (css || inside(lb, instyle, "<style", "</style")) where = "css"
+    else if (inside(lb, inscript, "<script", "</script")) where = "js"
+    else where = "markup"
+
+    # Markdown prose: a value inside an inline code span, `#34d3e8`, is shown
+    # as data, not used as a color. A style attribute is never a code span.
+    styleattr = (lb ~ /style[ \t]*=[ \t]*"[^"]*$/ || lb ~ /style[ \t]*=[ \t]*'[^']*$/)
+    if (md && where == "markup" && !styleattr && incodespan(before, after)) continue
+
     quoted = (prev == "\"" || prev == "'" || prev == "`")
     if (quoted) {
       # A quoted fragment or selector, not a color: href="#abc",
@@ -528,14 +663,12 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
     # 3 or 4 decimal digits: an issue reference unless a color is plainly meant.
     refshape = (tok ~ /^#[0-9]+$/ && n <= 4)
     property = (lb ~ /(color|background|fill|stroke|border|outline|shadow|accent)[a-z-]*[ \t]*:[ \t]*$/)
-    styleattr = (lb ~ /style[ \t]*=[ \t]*"[^"]*$/ || lb ~ /style[ \t]*=[ \t]*'[^']*$/)
+    # A longer all-decimal token right after a word that names a tracker item:
+    # `Discussion #151372`, `fixes #100200`. Tracker numbers reach six digits.
+    longref = (tok ~ /^#[0-9]+$/ && n > 4 &&
+      lb ~ /(^|[^a-z])(issue|issues|discussion|discussions|pull request|pr|bug|ticket|fix|fixes|fixed|close|closes|closed|resolve|resolves|resolved|gh)[ \t]+$/)
     # After a CSS value: `1px solid #333`, `0 0 4px #000`.
     value = (lb ~ /(solid|dashed|dotted|double|inset|[0-9.]+(px|em|rem|%))[ \t]+$/)
-
-    if (js || frontmatter) where = "js"
-    else if (css || inside(lb, instyle, "<style", "</style")) where = "css"
-    else if (inside(lb, inscript, "<script", "</script")) where = "js"
-    else where = "markup"
 
     if (where == "css") {
       # In a comment: /* fixes #142 */, /* was #34d3e8 */.
@@ -563,7 +696,7 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
         if (st == "str") {
           # Inside a longer string: '1px solid #fff' is a color, 'see #123'
           # is not.
-          if (refshape && !property && !styleattr && !value) continue
+          if ((refshape || longref) && !property && !styleattr && !value) continue
         } else {
           # Outside a string a script has no colors: `#abc = 1;` and
           # `class A { #abc = 1; }` are private members. The exception is a
@@ -572,7 +705,7 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
         }
       }
     } else {
-      if (!quoted && prev != "=" && !styleattr && refshape && !property && !value) continue
+      if (!quoted && prev != "=" && !styleattr && (refshape || longref) && !property && !value) continue
     }
 
     printf "::error file=%s,line=%d::hex-color: hard-coded hex color %s; use a CSS custom property from mif-brand.css\n", esc(fname), FNR, tok
@@ -595,7 +728,9 @@ AWK
 }
 
 check_hex_color() {
-  grep -E '^(site/)?src/' "${tmp}/files" |
+  resolve_content_links
+  report_link_errors hex-color
+  { grep -E '^(site/)?src/' "${tmp}/files" || true; linked_files; } | LC_ALL=C sort -u |
     grep -Ei '\.(astro|css|md|mdx|ts|tsx|js|jsx|mjs|html)$' |
     grep -Ev '(^|/)(dist|node_modules)/' |
     grep -Ev '(^|/)(mif-brand\.css|tokens\.json)$' |
@@ -660,7 +795,10 @@ AWK
 
 check_banned_word() {
   [ -f "${banned_words}" ] || die "banned-word list not found: ${banned_words}"
-  grep -E '^(README\.md$|docs/|src/content/|site/src/content/)' "${tmp}/files" |
+  resolve_content_links
+  report_link_errors banned-word
+  { grep -E '^(README\.md$|docs/|src/content/|site/src/content/)' "${tmp}/files" || true; linked_files; } |
+    LC_ALL=C sort -u |
     grep -Ei '\.(md|mdx)$' |
     grep -Ev '^(\.github/skills|brand)/' |
     grep -Evi '(^|/)style-guide\.mdx?$' |
@@ -715,20 +853,26 @@ check_adr_location() {
 # ---- 5. docs-folders ---------------------------------------------------------
 
 check_docs_folders() {
+  resolve_content_links
+  report_link_errors docs-folders
+  # The docs roots: the three fixed ones, and any folder a content link names.
+  { printf '%s\n' docs src/content/docs site/src/content/docs; cat "${tmp}/content-roots"; } |
+    LC_ALL=C sort -u >"${tmp}/docs-roots"
   grep -Ev '(^|/)(node_modules|dist)/' "${tmp}/files" |
-    awk -F/ '
+    awk -F/ -v rootsfile="${tmp}/docs-roots" '
       function esc(s) { gsub(/%/, "%25", s); gsub(/,/, "%2C", s); gsub(/:/, "%3A", s); return s }
       BEGIN {
         wrong["tutorial"] = "tutorials"; wrong["how-tos"] = "how-to"; wrong["howto"] = "how-to"
         wrong["guides"] = "how-to"; wrong["concepts"] = "explanation"; wrong["explanations"] = "explanation"
         right["tutorials"] = 1; right["how-to"] = 1; right["reference"] = 1; right["explanation"] = 1
+        while ((getline r < rootsfile) > 0) if (r != "") { roots[++nroots] = r; depth[nroots] = split(r, unused, "/") }
       }
       {
         # The folder directly under a docs root, when the file is inside one.
-        if ($1 == "docs" && NF >= 3) { root = "docs"; child = $2 }
-        else if ($1 == "src" && $2 == "content" && $3 == "docs" && NF >= 5) { root = "src/content/docs"; child = $4 }
-        else if ($1 == "site" && $2 == "src" && $3 == "content" && $4 == "docs" && NF >= 6) { root = "site/src/content/docs"; child = $5 }
-        else next
+        root = ""
+        for (k = 1; k <= nroots; k++)
+          if (index($0, roots[k] "/") == 1 && NF >= depth[k] + 2) { root = roots[k]; child = $(depth[k] + 1); break }
+        if (root == "") next
         dir = root "/" child
         if (!(dir in first)) { first[dir] = $0; order[++n] = dir; name[dir] = child; real[dir] = 0 }
         base = $NF
