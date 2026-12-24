@@ -312,9 +312,12 @@ configuration matches the canonical copy. Those are checked by review.
 | File name | `ADR-NNN-kebab-title.md` | `MIF` |
 | Number | Three digits, in sequence from `001` | `MIF` |
 | Format | Structured MADR | `structured-madr` |
-| Validation | The `structured-madr` action, with its `path` input set to `docs/adr` | `structured-madr` |
+| Validation | The `structured-madr` action, with `path` set to `docs/adr` and `pattern` set to `ADR-*.md` | `structured-madr` |
 
 A full path looks like `docs/adr/ADR-007-github-raw-urls-for-schema-ids.md`.
+
+The `pattern` input matters: the action's default, `**/*.md`, also reads the
+folder's `README.md` and fails it as a record.
 
 A record that moves keeps its number. Every link to it in the same repository
 is updated in the same pull request.

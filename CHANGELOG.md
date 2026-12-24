@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails the check. In Markdown, a hex value in an inline code span is data
   and is not flagged; a tracker number such as `Discussion #151372` is not
   read as a color.
+- **[Style guide]**: decision records are validated with `pattern` set to
+  `ADR-*.md`, so the `README.md` beside them is not read as a record.
 
 ### Added
 
