@@ -27,9 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **[Style gate]**: a tracked file that is a symbolic link is no longer
   opened through the link. Its target is worked out from the link text. A
   link to a tracked file of the same repository is read, and a finding names
-  the link. A link that leaves the repository, loops, or leads to no tracked
-  file fails the check and is never opened. This covers the hex-color,
-  banned-word and brand-css-copy rules.
+  the real path of that file. A link that leaves the repository, loops, or
+  leads to no tracked file fails the check and is never opened. This covers
+  the hex-color, banned-word and brand-css-copy rules.
+- **[Style gate]**: the hex-color and banned-word rules follow folder links
+  inside a site's content folder, at any depth, such as
+  `site/src/content/docs/adr` to `docs/adr`. The pages behind such a link
+  were not read. A file reached by more than one link is reported once.
 - **[Style gate]**: in MDX, a hex value in a template literal inside a JSX
   expression, such as ``color={`#34D3E8`}``, is flagged. A Markdown inline
   code span is still data.

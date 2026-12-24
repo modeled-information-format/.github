@@ -94,11 +94,14 @@ path. A link that points outside the repository fails the check. The check
 does not read the brand tokens file, SVG and image assets, or build output
 such as a committed `dist/`.
 
-A tracked file that is itself a symbolic link is read only when it leads to a
-tracked file of the same repository. The finding then names the link. A file
-link that leaves the repository, loops, or leads to no tracked file fails the
-check, and the gate does not open it. The banned-word check and the brand
-stylesheet check treat file links the same way.
+A site may also track links inside its content folder, at any depth: a link
+to a folder, such as `site/src/content/docs/adr` to `docs/adr`, or a link to
+one file. The check follows each link to the tracked folder or file it leads
+to in the same repository and reads that. A finding names the real path of
+the file, once, however many links lead to it. A link that leaves the
+repository, loops, or leads to nothing that is tracked fails the check, and
+the gate does not open it. The banned-word check treats these links the same
+way, and the brand stylesheet check treats a linked copy or lock file so.
 
 In Markdown and MDX, a hex value in a fenced code block or in an inline code
 span (`` `#34D3E8` ``) is data and is not flagged, so a reference page can
@@ -409,7 +412,7 @@ names the file, the line and the rule broken.
 | Check | Fails when |
 | --- | --- |
 | Stylesheet copy | A copy of `mif-brand.css` differs from the canonical file at the commit its lock file names, or that commit is not on this repository's default branch |
-| Hex colors | A hard-coded hex color appears in a site source file other than `mif-brand.css`, including pages reached through a `src/content/docs` link; fenced code and inline code spans in Markdown are exempt |
+| Hex colors | A hard-coded hex color appears in a site source file other than `mif-brand.css`, including pages reached through a `src/content/docs` link or a link inside that folder; fenced code and inline code spans in Markdown are exempt |
 | Banned words | A term from `brand/banned-words.txt` appears |
 | Decision records | A record sits outside `docs/adr`, or is misnamed |
 | Docs folders | A Diataxis folder has another name, or is empty |

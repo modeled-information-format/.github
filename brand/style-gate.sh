@@ -231,19 +231,20 @@ link_text() {
   git cat-file blob ":./$1" 2>/dev/null
 }
 
-# resolve_tracked_link <path>: a tracked file that is a symbolic link is never
-# opened by its name, because the operating system would follow it wherever it
-# leads, out of the repository included. Its target is worked out here from
-# the link text in the index, link after link, by text alone. Sets:
+# resolve_link_path <path>: a tracked symbolic link is never opened by its
+# name, because the operating system would follow it wherever it leads, out of
+# the repository included. Where it leads is worked out here from the link
+# text in the index, link after link, by text alone. Sets:
 #
-#   link_target   the tracked regular file the path leads to, or nothing
-#   link_error    why the link is refused, when link_target is empty
+#   link_path    the path inside the repository that the path leads to, with
+#                no link left in it; or nothing
+#   link_error   why the link is refused, when link_path is empty
 #
-# Refused: a target that is absolute, climbs out of the repository, runs
-# through more than 16 links (a loop), or is not a tracked file.
-resolve_tracked_link() {
+# Refused: a target that is absolute, climbs out of the repository, is the
+# repository root, or runs through more than 16 links (a loop).
+resolve_link_path() {
   local path="$1" hops=0 prefix rest text next
-  link_target=""
+  link_path=""
   link_error=""
   while :; do
     # The shortest leading part of the path that is itself a tracked link.
@@ -260,16 +261,12 @@ resolve_tracked_link() {
       [ -z "${prefix}" ] || break
     done
     if [ -z "${prefix}" ]; then
-      if is_tracked "${path}"; then
-        link_target="${path}"
-      else
-        link_error="leads to ${path}, which is not a tracked file of this repository"
-      fi
+      link_path="${path}"
       return 0
     fi
     hops=$((hops + 1))
     if [ "${hops}" -gt 16 ]; then
-      link_error="runs through more than 16 links (a loop); point it at the file itself"
+      link_error="runs through more than 16 links (a loop); point it at the file or folder itself"
       return 0
     fi
     if ! text="$(link_text "${prefix}")" || [ -z "${text}" ]; then
@@ -287,8 +284,30 @@ resolve_tracked_link() {
       link_error="points outside the repository (to ${text}); the gate does not open it"
       return 0
     fi
+    if [ -z "${next}" ]; then
+      link_error="points at the repository root (${text}), not at a file or a folder of pages"
+      return 0
+    fi
     path="${next}"
   done
+}
+
+# has_tracked_files <folder>: does the folder hold a tracked file?
+has_tracked_files() {
+  awk -v root="$1/" 'index($0, root) == 1 { found = 1; exit } END { exit !found }' "${tmp}/files"
+}
+
+# resolve_tracked_link <path>: for a tracked file that is a link. Sets
+# link_target to the tracked regular file it leads to, or link_error.
+resolve_tracked_link() {
+  link_target=""
+  resolve_link_path "$1"
+  [ -n "${link_path}" ] || return 0
+  if is_tracked "${link_path}"; then
+    link_target="${link_path}"
+  else
+    link_error="leads to ${link_path}, which is not a tracked file of this repository"
+  fi
 }
 
 # real_file <rule-id> <tracked path>: set `real` to the path to open for a
@@ -310,53 +329,35 @@ real_file() {
   return 1
 }
 
-# readable <rule-id> <name>: read a list of tracked files on stdin and sort it
-# into what awk may open:
-#
-#   ${tmp}/<name>-files    the regular files that exist in the work tree
-#   ${tmp}/<name>-linked   the files that are links to a tracked file
-#   ${tmp}/<name>-shadow/  for each of those, a copy of the file it leads to,
-#                          stored under the link's own name
-#
-# awk reads a linked file from the shadow folder, so a finding names the link
-# (the page that is published) and nothing is opened through a link. A link
-# that is refused is reported and left out.
+# readable <rule-id> <name>: read a list of tracked files on stdin and write
+# ${tmp}/<name>-found: the files awk may open, one per line. A regular file
+# stands as it is. A file that is a link is replaced by the tracked file it
+# leads to, so nothing is opened through a link and a finding names the file
+# that holds the text. A link that is refused is reported and left out. The
+# caller filters and de-duplicates the list (two links may lead to one file).
 readable() {
   local rule="$1" name="$2" f
-  : >"${tmp}/${name}-files"
-  : >"${tmp}/${name}-linked"
+  : >"${tmp}/${name}-found"
   while IFS= read -r f; do
     [ -n "${f}" ] || continue
-    if ! is_link "${f}"; then
-      # Tracked as a regular file: opened only if the work tree agrees.
-      if [ -f "${f}" ] && [ ! -L "${f}" ]; then printf '%s\n' "${f}" >>"${tmp}/${name}-files"; fi
-      continue
+    if is_link "${f}"; then
+      real_file "${rule}" "${f}" || continue
+      f="${real}"
     fi
-    real_file "${rule}" "${f}" || continue
-    [ -f "${real}" ] && [ ! -L "${real}" ] || continue
-    mkdir -p "${tmp}/${name}-shadow/$(dirname "${f}")"
-    cp "${real}" "${tmp}/${name}-shadow/${f}"
-    printf '%s\n' "${f}" >>"${tmp}/${name}-linked"
+    # Tracked as a regular file: opened only if the work tree agrees.
+    if [ -f "${f}" ] && [ ! -L "${f}" ]; then printf '%s\n' "${f}" >>"${tmp}/${name}-found"; fi
   done
 }
 
-# Run an awk program over the files sorted by `readable`, in batches.
-# awk_over <name> <awk args...>
+# Run an awk program over a list of files (one per line), in batches.
+# awk_over <list> <awk args...>
 awk_over() {
-  local name="$1" start
+  local list="$1"
   shift
-  start="$(pwd)"
+  [ -s "${list}" ] || return 0
   # Prefix ./ so that a file name holding `=` is not read as an assignment.
-  if [ -s "${tmp}/${name}-files" ]; then
-    sed 's|^|./|' "${tmp}/${name}-files" | tr '\n' '\0' | xargs -0 awk "$@" >>"${findings}" ||
-      die "awk failed while scanning files"
-  fi
-  if [ -s "${tmp}/${name}-linked" ]; then
-    cd "${tmp}/${name}-shadow"
-    sed 's|^|./|' "${tmp}/${name}-linked" | tr '\n' '\0' | xargs -0 awk "$@" >>"${findings}" ||
-      die "awk failed while scanning files"
-    cd "${start}"
-  fi
+  sed 's|^|./|' "${list}" | tr '\n' '\0' | xargs -0 awk "$@" >>"${findings}" ||
+    die "awk failed while scanning files"
 }
 
 # ---- 1. brand-css-copy -------------------------------------------------------
@@ -633,15 +634,26 @@ EOF
 # one entry, so the pages are not under src/ in the file list. This resolves
 # each tracked link, inside the repository only, to the folder it names:
 #
-#   ${tmp}/content-roots   one resolved folder per line
-#   ${tmp}/link-errors     `<link><TAB><message>` for a link that is refused
+#   ${tmp}/content-roots     one resolved folder per line
+#   ${tmp}/link-errors       `<link><TAB><message>` for a link that is refused
+#
+# A site may also track folder links inside its content folder, at any depth,
+# such as `site/src/content/docs/adr -> ../../../../docs/adr`. Each of those
+# is resolved the same way, and so are the links inside the folders they lead
+# to:
+#
+#   ${tmp}/content-folders   one resolved folder per line
+#
+# The difference: a content root is a docs root for the docs-folders rule; a
+# content folder is only read for its files. A link inside the content folder
+# that leads to a tracked file is left to `readable`.
 #
 # A link is refused when its target is absolute, climbs out of the repository,
 # is the repository root, passes through another tracked link, or holds no
 # tracked file. The target is read from the index, not the work tree, and is
 # resolved by its text alone: nothing outside the repository is ever opened.
 resolve_content_links() {
-  local link target resolved prefix bad tab
+  local link target resolved prefix bad tab folder
   [ ! -f "${tmp}/content-roots" ] || return 0
   tab="$(printf '\t')"
   : >"${tmp}/content-roots"
@@ -691,6 +703,35 @@ resolve_content_links() {
     fi
     printf '%s\n' "${resolved}" >>"${tmp}/content-roots"
   done
+
+  # The folder links inside the content folder. Each folder is searched once,
+  # so links that lead back to a folder already searched end the walk.
+  : >"${tmp}/content-folders"
+  : >"${tmp}/content-searched"
+  { printf '%s\n' src/content/docs site/src/content/docs; cat "${tmp}/content-roots"; } >"${tmp}/content-queue"
+  while [ -s "${tmp}/content-queue" ]; do
+    folder="$(head -n 1 "${tmp}/content-queue")"
+    sed '1d' "${tmp}/content-queue" >"${tmp}/content-queue.next"
+    mv "${tmp}/content-queue.next" "${tmp}/content-queue"
+    if grep -Fxq -- "${folder}" "${tmp}/content-searched"; then continue; fi
+    printf '%s\n' "${folder}" >>"${tmp}/content-searched"
+    awk -v root="${folder}/" 'index($0, root) == 1' "${tmp}/links" >"${tmp}/content-inner"
+    while IFS= read -r link; do
+      [ -n "${link}" ] || continue
+      resolve_link_path "${link}"
+      if [ -z "${link_path}" ]; then
+        printf '%s%sthe link %s %s\n' "${link}" "${tab}" "${link}" "${link_error}" >>"${tmp}/link-errors"
+      elif is_tracked "${link_path}"; then
+        : # a link to a file: read by the rule that lists it
+      elif has_tracked_files "${link_path}"; then
+        printf '%s\n' "${link_path}" >>"${tmp}/content-folders"
+        printf '%s\n' "${link_path}" >>"${tmp}/content-queue"
+      else
+        printf '%s%sthe link %s leads to %s, which is not a tracked file or folder of this repository\n' \
+          "${link}" "${tab}" "${link}" "${link_path}" >>"${tmp}/link-errors"
+      fi
+    done <"${tmp}/content-inner"
+  done
 }
 
 # report_link_errors <rule-id>: report the refused links, once per run, under
@@ -701,17 +742,21 @@ report_link_errors() {
   : >"${tmp}/link-errors-reported"
   while IFS="$(printf '\t')" read -r link message; do
     [ -n "${link}" ] || continue
+    # One error per link, also when a rule lists the link as a file later.
+    if grep -Fxq -- "${link}" "${tmp}/file-link-reported"; then continue; fi
+    printf '%s\n' "${link}" >>"${tmp}/file-link-reported"
     fail "${link}" 1 "$1" "${message}"
   done <"${tmp}/link-errors"
 }
 
-# linked_files: the tracked files under the resolved folders, one per line.
+# linked_files: the tracked files under the resolved folders, one per line. A
+# file reached by two routes is listed under its one real path.
 linked_files() {
   local root
   while IFS= read -r root; do
     [ -n "${root}" ] || continue
     awk -v root="${root}/" 'index($0, root) == 1' "${tmp}/files"
-  done <"${tmp}/content-roots"
+  done < <(cat "${tmp}/content-roots" "${tmp}/content-folders")
 }
 
 # ---- 2. hex-color ------------------------------------------------------------
@@ -979,16 +1024,24 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
 AWK
 }
 
+# The files of a list that hex-color reads.
+hex_scope() {
+  grep -Ei '\.(astro|css|md|mdx|ts|tsx|js|jsx|mjs|html)$' |
+    grep -Ev '(^|/)(dist|node_modules)/' |
+    grep -Ev '(^|/)(mif-brand\.css|tokens\.json)$' || true
+}
+
 check_hex_color() {
   resolve_content_links
   report_link_errors hex-color
   { grep -E '^(site/)?src/' "${tmp}/files" || true; linked_files; } | LC_ALL=C sort -u |
-    grep -Ei '\.(astro|css|md|mdx|ts|tsx|js|jsx|mjs|html)$' |
-    grep -Ev '(^|/)(dist|node_modules)/' |
-    grep -Ev '(^|/)(mif-brand\.css|tokens\.json)$' >"${tmp}/hex-list" || true
+    hex_scope >"${tmp}/hex-list"
   readable hex-color hex <"${tmp}/hex-list"
+  # Again after links are resolved: a link may lead to a file that is out of
+  # scope, or to one that is already listed.
+  hex_scope <"${tmp}/hex-found" | LC_ALL=C sort -u >"${tmp}/hex-files"
   write_hex_awk
-  awk_over hex -f "${tmp}/hex.awk"
+  awk_over "${tmp}/hex-files" -f "${tmp}/hex.awk"
 }
 
 # ---- 3. banned-word ----------------------------------------------------------
@@ -1045,19 +1098,24 @@ FNR == 1 { fence = ""; flen = 0; fname = FILENAME; sub(/^\.\//, "", fname) }
 AWK
 }
 
+# The files of a list that banned-word reads.
+banned_scope() {
+  grep -Ei '\.(md|mdx)$' |
+    grep -Ev '^(\.github/skills|brand)/' |
+    grep -Evi '(^|/)style-guide\.mdx?$' |
+    grep -Ev '(^|/)(dist|node_modules)/' || true
+}
+
 check_banned_word() {
   [ -f "${banned_words}" ] || die "banned-word list not found: ${banned_words}"
   resolve_content_links
   report_link_errors banned-word
   { grep -E '^(README\.md$|docs/|src/content/|site/src/content/)' "${tmp}/files" || true; linked_files; } |
-    LC_ALL=C sort -u |
-    grep -Ei '\.(md|mdx)$' |
-    grep -Ev '^(\.github/skills|brand)/' |
-    grep -Evi '(^|/)style-guide\.mdx?$' |
-    grep -Ev '(^|/)(dist|node_modules)/' >"${tmp}/banned-list" || true
+    LC_ALL=C sort -u | banned_scope >"${tmp}/banned-list"
   readable banned-word banned <"${tmp}/banned-list"
+  banned_scope <"${tmp}/banned-found" | LC_ALL=C sort -u >"${tmp}/banned-files"
   write_banned_awk
-  awk_over banned -v words="${banned_words}" -f "${tmp}/banned.awk" "${banned_words}"
+  awk_over "${tmp}/banned-files" -v words="${banned_words}" -f "${tmp}/banned.awk" "${banned_words}"
 }
 
 # ---- 4. adr-location ---------------------------------------------------------
