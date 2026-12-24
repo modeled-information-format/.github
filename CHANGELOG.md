@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read as a color.
 - **[Style guide]**: decision records are validated with `pattern` set to
   `ADR-*.md`, so the `README.md` beside them is not read as a record.
+- **[Style gate]**: the docs-folders rule fails a folder named `references`.
+  The Diataxis folder is `reference`.
 
 ### Added
 
@@ -42,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **[Style guide]**: states five decisions. `MIF` keeps its existing documents
+  flat in `docs/`, since its specification cites them by path. Plans and
+  specs go in `docs/specs/<topic>/` or `docs/plans/<topic>/`. markdownlint
+  applies to new and changed files, and accepted decision records are not
+  reformatted for it. Line length is not limited. Inside a home page
+  illustration the chevron-M mark keeps its two colors in light theme; the
+  one-ink rule covers the header logo and the landing page logo.
 - **[Site]**: the org landing page `index.html` takes every color, font,
   spacing step and radius from the brand tokens, follows the visitor's light or
   dark preference, shows a focus ring on every link, and moves nothing for a

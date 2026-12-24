@@ -864,6 +864,7 @@ check_docs_folders() {
       BEGIN {
         wrong["tutorial"] = "tutorials"; wrong["how-tos"] = "how-to"; wrong["howto"] = "how-to"
         wrong["guides"] = "how-to"; wrong["concepts"] = "explanation"; wrong["explanations"] = "explanation"
+        wrong["references"] = "reference"
         right["tutorials"] = 1; right["how-to"] = 1; right["reference"] = 1; right["explanation"] = 1
         while ((getline r < rootsfile) > 0) if (r != "") { roots[++nroots] = r; depth[nroots] = split(r, unused, "/") }
       }

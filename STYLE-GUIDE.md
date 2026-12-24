@@ -108,7 +108,15 @@ Every site uses the chevron-M logo and favicon from the skill's assets.
 | Logo | `src/assets/logo-dark.svg` and `src/assets/logo-light.svg`, set in the Starlight `logo` option with `replacesTitle: true` |
 | Favicon | `public/favicon.svg`, the same file as the skill's `assets/favicon.svg` |
 
-Inherited from: `MIF`.
+In light theme the header logo and the org landing page logo are the mark in
+one dark ink. The two-color mark is not placed on a light background there.
+
+Inside a home page illustration the chevron-M mark keeps its two colors in
+light theme, darkened by the stylesheet.
+
+Inherited from: `MIF`. The one-ink rule is the brand reference's. The
+two-color mark inside an illustration is what the home pages of `MIF`,
+`doc-site`, `claude-code-plugins` and `mif-docs-plugin` do.
 
 Exception: `structured-madr` keeps its own name, its own domain (smadr.dev)
 and its own logo. It uses the canonical stylesheet like every other site.
@@ -304,6 +312,18 @@ Checked by: `style-gate` fails when a required file is missing. It does not
 check what a file says, which license a `LICENSE` holds, or whether a lint
 configuration matches the canonical copy. Those are checked by review.
 
+### Markdown lint
+
+markdownlint applies to new and changed files. An accepted decision record is
+not reformatted to satisfy it.
+
+Line length is not limited. The canonical configuration turns `MD013` off.
+
+Inherited from: `MIF`, whose configuration turns `MD013` off and whose
+accepted records are left as they were written.
+
+Checked by: review.
+
 ## 5. Decision records
 
 | Item | Rule | Inherited from |
@@ -344,10 +364,23 @@ is created when its first document exists.
 Inherited from: `doc-site`, `mif-retrieval` and `mif-docs-plugin`, which have
 all four folders under these names.
 
+Exception: `MIF` keeps its existing documents flat in `docs/`, such as
+`docs/okf-conformance.md`. Its specification cites them by path.
+
 Checked by: `style-gate` fails when a Diataxis folder has another name, such
-as `tutorial` or `guides`, or when one of the four holds no document. It reads
-`docs/` and a site's `src/content/docs/`. It does not check that a document
-sits in the right folder. That is checked by review.
+as `tutorial`, `guides` or `references`, or when one of the four holds no
+document. It reads `docs/` and a site's `src/content/docs/`. It does not check
+that a document sits in the right folder. That is checked by review.
+
+### Plans and specs
+
+A repository keeps its plan and spec documents in `docs/specs/<topic>/` or in
+`docs/plans/<topic>/`. Both are accepted.
+
+Inherited from: `mif-retrieval`, which uses `docs/specs/<topic>/`, and this
+repository, which uses `docs/plans/<topic>/`.
+
+Checked by: review.
 
 ## How the rules are checked
 
@@ -384,7 +417,9 @@ These rules have no automatic check. A reviewer checks them.
 - The org landing page's use of the tokens.
 - The content of required files, and whether the lint configurations match
   the canonical copies.
-- Whether a document is in the right Diataxis folder.
+- Whether a document is in the right Diataxis folder, and where plans and
+  specs are kept.
+- Whether new and changed Markdown passes markdownlint.
 - Links from one repository to a file that moved in another.
 
 ## How stylesheet copies are updated
