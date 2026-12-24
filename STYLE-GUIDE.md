@@ -107,17 +107,28 @@ In Markdown and MDX, a hex value in a fenced code block or in an inline code
 span (`` `#34D3E8` ``) is data and is not flagged, so a reference page can
 document colors. A hex value in a style attribute, a `<style>` block, an SVG
 or HTML attribute, or bare prose is flagged. In MDX, a value in a template
-literal inside a JSX expression of the same line, such as
-``color={`#34D3E8`}``, is flagged too: that is code the page runs, not a code
-span.
+literal inside a JSX expression, such as ``color={`#34D3E8`}``, is flagged
+too: that is code the page runs, not a code span. The expression may run over
+several lines, up to the next blank line.
 
-The check reads a code span as CommonMark does. A span opens with a run of
-one or more backticks and closes at the next run of exactly that length.
-Everything between the two runs is code, a tag or an attribute named there
-included. A span may cross a line inside a paragraph, and ends with the
-paragraph: a blank line, a fenced block, or a line that opens with `<style`
-or `<script`. A run with no partner in its paragraph is plain text and hides
-nothing, and so is a backtick after a backslash.
+The check reads a code span on one line only. A span opens with a run of one
+or more backticks and closes at the next run of exactly that length on the
+same line. A run with no partner on its line is plain text and hides nothing.
+So keep a code span that holds a hex value on one line: a value in a span
+that wraps onto the next line is reported.
+
+Three more things the check does with a span:
+
+- A tag named in a span, such as `` `<style>` ``, is text the page shows. It
+  opens no style or script block.
+- A `style` attribute is looked for in the line as written. A quoted
+  `style="..."` that holds a hex value is flagged, between backticks or not.
+- A backslash before a backtick changes nothing: the backtick still opens or
+  closes a span.
+
+A style or script block opens at a `<style` or `<script` tag and closes at
+its closing tag. The tag name must be whole, so `<StyleSwatch>` opens nothing,
+and a tag closed on its own line with `/>` opens nothing.
 
 ### Logo and favicon
 

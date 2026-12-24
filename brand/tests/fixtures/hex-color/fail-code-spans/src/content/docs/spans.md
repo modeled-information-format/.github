@@ -6,14 +6,12 @@ An unmatched `` run, a real `span`, then #f5b642 outside it.
 
 A span of three, ```closed by three```, then ``#e8eef6` with runs that do not match.
 
-A span `opens here
-and closes here`, then #0a0d13 is outside it.
+A span never crosses a line: `this one opens and holds #0a0d13
+and seems to close here`, so the value above is reported.
 
-A run that opens ` in one paragraph
-
-does not reach #0e121b in the next, ` whatever follows.
-
-An escaped pair, \`#111827\`, is not a span.
+A longer run, ``three lines with
+color: #f5b642;
+and the end``, is not one span either.
 
 A tag in a span, `<style>`, hides no attribute: <rect fill="#1f2937" />.
 
@@ -24,3 +22,5 @@ A backtick ` before a style block
 and one ` after it do not make the block a span.
 
 <span style="color: `#4b5563`">An attribute that opens outside the span.</span>
+
+An attribute shown whole in a span is still read: `style="color: #111827"`.

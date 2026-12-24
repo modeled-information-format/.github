@@ -1,0 +1,40 @@
+# Findings that brand/tests/baseline/style-gate-38b76e2.sh reports and
+# brand/style-gate.sh does not. brand/tests/run.sh fails on any other lost
+# finding, and on a line here that is not one. One per line:
+#
+#   <tree> <file> <line> <token>   # reason
+#
+# For the two style guide pages the line is written `-`, since the guide's
+# lines move when it is edited.
+#
+# Every token below stands inside a code span that opens and closes on its
+# own line, or inside a fenced block. Four reasons, no others:
+#
+#   named-tag   An earlier line names <style> or <script> inside a code span.
+#               The earlier gate took the name for a tag and read the rest of
+#               the page as a style or script block, where no span is data.
+#   tag-name    An earlier line holds <StyleSwatch ...>, <ScriptLoader ...> or
+#               a self-closed <script ... />. The earlier gate took each for
+#               an open <style> or <script> tag, with the same effect.
+#   lone-run    An unmatched backtick run stands earlier on the same line. The
+#               earlier gate let it stop the span after it from being read.
+#   list-fence  The line is inside a fenced block that opens on a list-marker
+#               line. The earlier gate did not see that fence open.
+
+guide-page-md docs/reference/style-guide.md - #34D3E8   # named-tag
+guide-page-mdx docs/reference/style-guide.mdx - #34D3E8   # named-tag
+pass-code-spans src/content/docs/spans.md 17 #e8eef6   # named-tag
+pass-code-spans src/content/docs/spans.md 17 #0e121b   # named-tag
+pass-code-spans src/content/docs/spans.md 19 #34d3e8   # named-tag
+pass-code-spans src/content/docs/spans.mdx 19 #e8eef6   # named-tag
+pass-code-spans src/content/docs/spans.mdx 19 #0e121b   # named-tag
+pass-code-spans src/content/docs/spans.mdx 21 #34d3e8   # named-tag
+pass-tag-names src/content/docs/tags.mdx 7 #34d3e8   # tag-name
+pass-tag-names src/content/docs/tags.mdx 11 #f5b642   # tag-name
+pass-tag-names src/content/docs/tags.mdx 15 #e8eef6   # tag-name
+fail-tag-names src/content/docs/tags.mdx 7 #34d3e8   # tag-name
+pass-code-spans src/content/docs/spans.md 11 #34d3e8   # lone-run
+pass-code-spans src/content/docs/spans.md 13 #f5b642   # lone-run
+pass-code-spans src/content/docs/spans.mdx 13 #34d3e8   # lone-run
+pass-code-spans src/content/docs/spans.mdx 15 #f5b642   # lone-run
+fail-list-fence src/content/docs/list.md 5 #000000   # list-fence

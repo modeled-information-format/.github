@@ -9,18 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **[Style gate]**: the hex-color rule reads a Markdown code span as
-  CommonMark does. A span opens with a run of backticks of any length and
-  closes at the next run of exactly that length; it may cross a line inside a
-  paragraph; a run with no partner, and a backtick after a backslash, are
-  plain text. A tag or a `style` attribute named inside a span is data: a
-  `<style>` named in a span on an earlier line made the gate read the rest of
-  the page as a style block, so the published style guide page failed on
-  ``color={`#34D3E8`}``. A span that follows an unmatched longer run is now
-  read as a span, and an escaped pair of backticks no longer hides a value. A
-  line that opens with `<style` or `<script` ends the paragraph, so no span
-  reaches across such a block. In MDX, a template literal inside a JSX
-  expression is still flagged.
+- **[Style gate]**: in the hex-color rule, a `<style>` or `<script>` tag
+  named inside a code span opens no style or script block. The style guide
+  names `<style>` in a span, so the gate read the rest of the published style
+  guide page as a style block and failed it on ``color={`#34D3E8`}``. In that
+  state it also missed a bare hex value in prose.
+- **[Style gate]**: hex-color reads a code span on one line: a run of
+  backticks, closed by the next run of exactly that length on the same line.
+  A span after an unmatched run on the same line is now read as a span. A
+  span never crosses a line, so a value in a span that wraps is reported.
+- **[Style gate]**: hex-color no longer passes these. A page with CRLF line
+  endings: a fenced block never closed, so nothing after it was read. A fence
+  opened on a list-marker line, such as `- ```css`: its closing line opened a
+  fence, so nothing after it was read. An element whose name starts with
+  `style` or `script`, such as `<StyleSwatch />`, and a self-closed
+  `<script ... />`: each put the rest of the page in style or script mode. In
+  MDX, a template literal on a later line of a JSX expression: the
+  expression is now followed across lines, up to the next blank line.
 - **[CI]**: the reusable `pin-check` workflow reads a reference folded onto
   the line after `uses: >-`, `uses: >`, `uses: |` or a bare `uses:`, and
   judges it as it judges one on the `uses:` line: a full 40-character commit
@@ -88,7 +93,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ecosystem" table. Every other site gains the two entries at its next
   change or through a follow-up pull request.
 - **[Tests]**: the page built from the real `STYLE-GUIDE.md` must pass the
-  gate, as Markdown and as MDX.
+  gate, as Markdown and as MDX, and must fail with one bare hex value added.
+- **[Tests]**: hex-color is compared with the gate as it was at commit
+  `38b76e2`, kept at `brand/tests/baseline/`. Over every hex-color fixture,
+  a finding the earlier gate reported may be lost only if
+  `brand/tests/baseline/hex-color-drops.allow` names it with its reason.
 - **[Brand]**: the `mif-brand` skill at `brand/skill/`, moved in
   unchanged with its tokens (`references/tokens.json`), brand reference
   (`references/BRAND.md`) and logo, favicon and social preview assets.

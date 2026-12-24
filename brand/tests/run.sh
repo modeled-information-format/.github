@@ -30,6 +30,10 @@
 #     offline: against a local canonical clone made here, with a merged and an
 #     unmerged commit (STYLE_GATE_CANONICAL_GIT), and against the GitHub API
 #     path with a stand-in `curl` that answers the compare request.
+#   - the page built from the real STYLE-GUIDE.md passes the gate, and fails
+#     with one bare hex value added.
+#   - hex-color loses no finding of the gate as it was at commit 38b76e2
+#     (brand/tests/baseline/), except those hex-color-drops.allow names.
 #   - brand/tests/workflow-tests.sh: the two shell scripts inside
 #     .github/workflows/brand-sync.yml, run as written against a stub `gh`.
 #   - brand/tests/style-guide-page-tests.sh: brand/style-guide-page.sh, which
@@ -261,25 +265,120 @@ fi
 # a page (brand/style-guide-page.sh builds it), and that site's gate reads the
 # page. So the page built from the real STYLE-GUIDE.md of this commit must
 # pass every rule that reads a page, as Markdown and as MDX.
+#
+# The control: the same page with one line added, a bare hex value in prose,
+# must fail on that line. Without it this test would pass if the gate read
+# nothing.
 guide="${here}/../../STYLE-GUIDE.md"
 for ext in md mdx; do
   repo="${work}/guide-page-${ext}"
+  page="docs/reference/style-guide.${ext}"
   mkdir -p "${repo}/docs/reference" "${repo}/src/content"
   printf -- '---\ntitle: MIF style guide\ndescription: The style standard.\n---\n\nAn old body.\n' \
-    >"${repo}/docs/reference/style-guide.${ext}"
+    >"${repo}/${page}"
   ln -s ../../docs "${repo}/src/content/docs"
-  if bash "${here}/../style-guide-page.sh" "${guide}" "${repo}/docs/reference/style-guide.${ext}" \
-    "${repo}/docs/reference/style-guide.${ext}.lock" modeled-information-format/.github \
+  if bash "${here}/../style-guide-page.sh" "${guide}" "${repo}/${page}" \
+    "${repo}/${page}.lock" modeled-information-format/.github \
     0123456789abcdef0123456789abcdef01234567 >"${work}/out" 2>&1; then
     git -C "${repo}" init -q
     git -C "${repo}" add -A -f
     run_gate "${repo}" --only hex-color,banned-word,docs-folders
     expect_gate "the page built from the real STYLE-GUIDE.md passes the gate (.${ext})" 0 ""
+
+    control="${work}/guide-page-${ext}-control"
+    cp -R "${repo}" "${control}"
+    printf '\nThe accent is #34d3e8 in prose.\n' >>"${control}/${page}"
+    git -C "${control}" add -A -f
+    last="$(wc -l <"${control}/${page}" | tr -d ' ')"
+    run_gate "${control}" --only hex-color
+    expect_gate "control: the same page with a bare hex value added fails on that line (.${ext})" 1 \
+      "::error file=${page},line=${last}::hex-color: hard-coded hex color #34d3e8"
   else
     not_ok "the page built from the real STYLE-GUIDE.md passes the gate (.${ext})" \
       "style-guide-page.sh failed" "$(cat "${work}/out")"
   fi
 done
+
+# --- hex-color reports everything the earlier gate reported --------------------
+
+# brand/tests/baseline/style-gate-38b76e2.sh is brand/style-gate.sh as it was
+# at commit 38b76e2 of this repository, byte for byte. Both gates are run,
+# hex-color only, over every hex-color fixture tree and over the two style
+# guide pages built above. A finding is a file, a line and a token.
+#
+# The gate may report more than the baseline. It may report less only where
+# brand/tests/baseline/hex-color-drops.allow names the finding, one per line:
+#
+#   <tree> <file> <line> <token>   # why it is no longer reported
+#
+# A finding the baseline reports, the gate does not, and the list does not
+# name fails this test. So does a line of the list that is not such a finding,
+# so the list cannot grow stale.
+baseline="${here}/baseline/style-gate-38b76e2.sh"
+allow="${here}/baseline/hex-color-drops.allow"
+# findings_of <gate script> <repo>: `<file> <line> <token>` per finding, sorted.
+findings_of() {
+  env -u GITHUB_REPOSITORY -u GITHUB_ACTIONS -u STYLE_GATE_REPOSITORY \
+    -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_API_URL \
+    -u STYLE_GATE_CANONICAL_FILE -u STYLE_GATE_CANONICAL_GIT -u STYLE_GATE_CANONICAL_BRANCH \
+    -u STYLE_GATE_BANNED_WORDS -u LC_ALL ${gate_locale:+"LC_ALL=${gate_locale}"} \
+    bash "$1" --only hex-color "$2" >"${work}/findings-raw" 2>&1 || true
+  sed -n 's/^::error file=\([^,]*\),line=\([0-9]*\)::hex-color: hard-coded hex color \(#[0-9a-fA-F]*\);.*/\1 \2 \3/p' "${work}/findings-raw" |
+    sort
+}
+: >"${work}/drops"
+trees=0
+kept=0
+added=0
+for tree in "${fixtures}"/hex-color/*/ "${work}/guide-page-md/" "${work}/guide-page-mdx/"; do
+  name="$(basename "${tree}")"
+  case "${tree}" in
+    "${fixtures}"/*) repo="${work}/hex-color-${name}" ;;
+    *) repo="${tree%/}" ;;
+  esac
+  [ -d "${repo}/.git" ] || continue
+  target="${repo}"
+  if [ -f "${fixtures}/hex-color/${name}.folder" ]; then
+    target="${repo}/$(cat "${fixtures}/hex-color/${name}.folder")"
+  fi
+  trees=$((trees + 1))
+  findings_of "${baseline}" "${target}" >"${work}/base"
+  findings_of "${gate}" "${target}" >"${work}/branch"
+  # The guide's own lines move whenever the guide is edited: for its page a
+  # finding is the file and the token, and the line is written `-`.
+  case "${name}" in
+    guide-page-*)
+      for side in base branch; do
+        sed 's/^\([^ ]*\) [0-9]* /\1 - /' "${work}/${side}" | sort >"${work}/${side}.next"
+        mv "${work}/${side}.next" "${work}/${side}"
+      done
+      ;;
+  esac
+  comm -23 "${work}/base" "${work}/branch" | sed "s|^|${name} |" >>"${work}/drops"
+  kept=$((kept + $(comm -12 "${work}/base" "${work}/branch" | wc -l)))
+  added=$((added + $(comm -13 "${work}/base" "${work}/branch" | wc -l)))
+done
+sort "${work}/drops" >"${work}/drops.sorted"
+sed -e '/^#/d' -e 's/ *# .*$//' -e '/^ *$/d' "${allow}" | sort >"${work}/allow.sorted"
+echo "hex-color against the 38b76e2 gate, ${trees} trees: ${kept} findings kept, ${added} added, $(wc -l <"${work}/drops.sorted" | tr -d ' ') no longer reported"
+sed 's/^/        no longer reported: /' "${work}/drops.sorted"
+if [ "${trees}" -lt 20 ] || [ "${kept}" -lt 50 ]; then
+  not_ok "hex-color differential: the trees were read" "${trees} trees, ${kept} findings kept"
+else
+  ok "hex-color differential: ${trees} trees were read, and ${kept} findings are reported by both gates"
+fi
+if comm -23 "${work}/drops.sorted" "${work}/allow.sorted" >"${work}/diff" && [ ! -s "${work}/diff" ]; then
+  ok "hex-color differential: no finding of the 38b76e2 gate is lost outside the stated list"
+else
+  not_ok "hex-color differential: no finding of the 38b76e2 gate is lost outside the stated list" \
+    "lost (tree file line token):" "$(cat "${work}/diff")"
+fi
+if comm -13 "${work}/drops.sorted" "${work}/allow.sorted" >"${work}/diff" && [ ! -s "${work}/diff" ]; then
+  ok "hex-color differential: every line of the stated list is a finding that is no longer reported"
+else
+  not_ok "hex-color differential: every line of the stated list is a finding that is no longer reported" \
+    "listed but not lost:" "$(cat "${work}/diff")"
+fi
 
 # --- a lock's commit must be on the canonical default branch -------------------
 
