@@ -1236,8 +1236,13 @@ check_docs_folders() {
   # A tracked link directly under a docs root is one entry in the file list,
   # not a folder, so the pass above never sees it. Its name is still the URL
   # segment a site publishes the linked folder under, so a link to a folder is
-  # judged by its name as a folder is. A link to one file is not a folder. A
-  # link that is refused is reported by report_link_errors, not here.
+  # judged by its name as a folder is. A link to one file is not a folder.
+  #
+  # A wrong-named link whose target is refused (absolute, or leaving the
+  # repository) or leads to nothing tracked is reported here too, with the
+  # reason and the name, unless this run already reported the link: inside a
+  # site's content folder report_link_errors has, and one finding per link is
+  # enough. Under plain docs/ no other rule reads the link at all.
   while IFS= read -r link; do
     case "${link}" in
       */*) ;;
@@ -1250,8 +1255,17 @@ check_docs_folders() {
     done
     [ -n "${want}" ] || continue
     resolve_link_path "${link}"
-    [ -n "${link_path}" ] || continue
-    if is_tracked "${link_path}" || ! has_tracked_files "${link_path}"; then continue; fi
+    if [ -n "${link_path}" ] && is_tracked "${link_path}"; then continue; fi
+    if [ -n "${link_path}" ] && ! has_tracked_files "${link_path}"; then
+      link_error="leads to ${link_path}, which is not a tracked file or folder of this repository"
+      link_path=""
+    fi
+    if [ -z "${link_path}" ]; then
+      if grep -Fxq -- "${link}" "${tmp}/file-link-reported"; then continue; fi
+      printf '%s\n' "${link}" >>"${tmp}/file-link-reported"
+      fail "${link}" 1 docs-folders "the link ${link} ${link_error}, and a link here must be named ${want}, not ${link##*/}"
+      continue
+    fi
     if link_excepted docs-folders "${link}" "${link_path}"; then continue; fi
     fail "${link}" 1 docs-folders "link ${link} must be named ${want}: a site publishes the folder it leads to (${link_path}/) under the link's name"
   done < <(grep -Ev '(^|/)(node_modules|dist)/' "${tmp}/links" || true)

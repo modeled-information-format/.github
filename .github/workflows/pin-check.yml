@@ -6,10 +6,40 @@
 # (`uses: ./...`) and digest-pinned container actions (`uses: docker://...@sha256`)
 # are exempt. Reports every unpinned reference, then fails the run.
 #
-# A reference is read wherever YAML lets it stand: on the `uses:` line, or on
-# the line after `uses: >-`, `uses: >`, `uses: |` or a bare `uses:` (a long
-# reference folded to keep the line short). Both forms are judged the same way.
-# A value on a later line is one line: a second line, or none, fails.
+# WHAT IS READ. Every text file under the scan folder that holds the word
+# `uses`, as before. The check reads lines; it is not a YAML parser.
+#
+#   In a YAML file (`.yml`, `.yaml`) a `uses` key is read in these spellings:
+#     - `uses: ref`, `"uses": ref`, `'uses': ref`, `uses : ref`, with or
+#       without a leading `- `
+#     - `uses: >-`, `uses: >`, `uses: |` (any chomping or indentation sign)
+#       with the reference on the next line
+#     - a bare `uses:` with the reference on the next line; comment lines in
+#       between are skipped
+#     - inside a one-line flow mapping, `- { uses: ref, with: {...} }`
+#   The reference is the first token, with one pair of surrounding quotes
+#   taken off. Its ref is everything after the FIRST `@`, and must be 40 hex
+#   digits. A reference with no `@` fails, unless it is exempt as above.
+#
+#   Failed closed, because they cannot be judged by reading lines:
+#     - a value that starts with `&`, `*` or `!` (a YAML anchor, alias or tag)
+#     - a quoted value that does not end on its line
+#     - a value on the next line that runs over more than one line, or a key
+#       with nothing under it
+#     - a `uses` key in a flow mapping whose value is not on the same line
+#   Not read: a flow mapping that is itself split over lines before its `uses`
+#   key, and a `uses` key written with YAML escapes or as a `? ` complex key.
+#   GitHub's own schema accepts none of these in a workflow this org writes;
+#   actionlint, which every repository also runs, parses the YAML itself.
+#
+#   A `uses` key that holds a list or a mapping (`uses:` followed by `- a` or
+#   `key: value`, or `uses: [a]`, `uses: {a: b}`) is not a step or job
+#   reference: GitHub accepts only a string there, so a real reference cannot
+#   take that shape. It is not judged.
+#
+#   In any other text file (Markdown, a script) only a reference with an `@`
+#   on the `uses:` line is read, as before folded forms were read. A runner
+#   never executes such a file, and a bare `uses:` in prose is not a finding.
 #
 # The script in the step below is tested by brand/tests/pin-check-tests.sh,
 # which runs it as written against invented workflow files.
@@ -46,78 +76,135 @@ jobs:
           SCAN_DIR: ${{ inputs.scan-dir }}
         run: |
           set -euo pipefail
-          rc=0
+          # A scan folder that is missing or empty is a mistake in the caller,
+          # not a pass.
+          if [ ! -d "${SCAN_DIR}" ]; then
+            echo "::error::pin-check: the scan folder '${SCAN_DIR}' is not a directory"
+            exit 1
+          fi
+          if [ -z "$(find "${SCAN_DIR}" -type f -print -quit)" ]; then
+            echo "::error::pin-check: the scan folder '${SCAN_DIR}' holds no file"
+            exit 1
+          fi
           tmp="$(mktemp -d)"
           trap 'rm -rf "${tmp}"' EXIT
-          # Every file under SCAN_DIR that holds a `uses:` key (text files only).
-          grep -rIlE '(^|[[:space:]])uses:' "$SCAN_DIR" >"${tmp}/files" || true
-          : >"${tmp}/refs"
-          if [ -s "${tmp}/files" ]; then
-            # One line per reference: file, line, value, and a problem with its
-            # shape if it has one. The value is the first token only, so an
-            # inline comment cannot influence the check.
-            # shellcheck disable=SC2016 # an awk program: $0 is awk's, not the shell's
-            LC_ALL=C sort "${tmp}/files" | tr '\n' '\0' | LC_ALL=C xargs -0 awk '
-              function emit(line, value, problem) {
-                printf "%s\t%d\t%s\t%s\n", fname, line, (value == "" ? "(no reference)" : value), problem
+          # Every text file under SCAN_DIR that holds the word `uses`. grep
+          # exits 1 when no file matches; any other failure stops the check.
+          status=0
+          grep -rIl 'uses' "${SCAN_DIR}" >"${tmp}/files" || status=$?
+          if [ "${status}" -gt 1 ]; then
+            echo "::error::pin-check: cannot list the files under '${SCAN_DIR}' (grep exited ${status})"
+            exit 1
+          fi
+          cat >"${tmp}/scan.awk" <<'AWK'
+          function report(line, problem, value) {
+            printf "::error file=%s,line=%d::%s: %s\n", FILENAME, line, problem, (value == "" ? "(no reference)" : value)
+          }
+          function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
+          function first_token(s) { s = ltrim(s); sub(/[ \t].*$/, "", s); return s }
+          # judge: `rest` is the text after the key's colon, or a value line.
+          # flow says the value ends at `,` or `}`. strict (a file that is not
+          # YAML) judges the first token as it stands.
+          function judge(line, rest, flow, strict,    c, v, tail, e, at, ref) {
+            rest = ltrim(rest)
+            c = substr(rest, 1, 1)
+            if (!strict) {
+              if (c == "&" || c == "*" || c == "!") {
+                report(line, "a uses value that is an anchor, an alias or a tag is not read; write the reference itself", first_token(rest))
+                return
               }
-              function first_token(s) {
-                sub(/^[ \t]+/, "", s); sub(/[ \t].*$/, "", s)
-                return s
+              # A list or a mapping: not a step or job reference.
+              if (c == "[" || c == "{") return
+            }
+            if (c == "\"" || c == "'") {
+              tail = substr(rest, 2); e = index(tail, c)
+              if (e == 0) {
+                report(line, "a quoted uses value that does not end on its line is not read; write it on one line", rest)
+                return
               }
-              # A value on the lines after `uses:` ends here. None under it is
-              # a finding: the key has no reference to judge.
-              function close_block() {
-                if (inblock && nlines == 0) emit(hline, "", "a uses key that continues on the next line has no reference under it")
-                inblock = 0
+              v = substr(tail, 1, e - 1)
+            } else {
+              v = rest
+              if (flow) sub(/[,}].*$/, "", v)
+              v = first_token(v)
+            }
+            if (v ~ /^\.\//) return                  # local reusable workflow
+            if (v ~ /^docker:\/\/.*@sha256:/) return # digest-pinned container action
+            at = index(v, "@")
+            ref = (at > 0) ? substr(v, at + 1) : ""
+            if (v ~ /[ \t]/ || length(ref) != 40 || ref !~ /^[0-9a-f]+$/) report(line, "unpinned action reference", v)
+          }
+          # The value under a key ends here. None under it is a finding.
+          function close_value() {
+            if (mode != "" && nlines == 0) report(hline, "a uses key that continues on the next line has no reference under it", "")
+            mode = ""
+          }
+          FNR == 1 { close_value(); yaml = (tolower(FILENAME) ~ /\.ya?ml$/) }
+          {
+            line = $0; sub(/\r$/, "", line)
+            if (!yaml) {
+              # As before folded forms were read: `uses: owner/repo...@ref`.
+              if (line ~ /^[ \t]*-?[ \t]*uses:[ \t]*[^ \t]+@/) {
+                v = line; sub(/^[ \t]*-?[ \t]*uses:/, "", v)
+                judge(FNR, v, 0, 1)
               }
-              FNR == 1 { close_block(); fname = FILENAME }
-              {
-                line = $0; sub(/\r$/, "", line)
-                if (inblock) {
-                  if (line ~ /^[ \t]*$/) next
-                  match(line, /^[ ]*/)
-                  if (RLENGTH > keycol) {
-                    nlines++
-                    if (nlines == 1) emit(FNR, first_token(line), "")
-                    else emit(FNR, first_token(line), "a uses value on the next line must be one line, and this is a second")
-                    next
-                  }
-                  close_block()
-                }
-                # `uses: >-`, `uses: >`, `uses: |` (with any chomping or
-                # indentation sign), or a bare `uses:`: the value is on the
-                # lines below, indented deeper than the key.
-                if (line ~ /^[ \t]*(-[ \t]*)?uses:[ \t]*([>|][-+0-9]*)?[ \t]*(#.*)?$/) {
-                  keycol = index(line, "uses:") - 1; inblock = 1; nlines = 0; hline = FNR
+              next
+            }
+            if (mode != "") {
+              if (line ~ /^[ \t]*$/) next
+              match(line, /^[ ]*/)
+              if (RLENGTH > keycol) {
+                # Under a bare key a comment line is a comment. In a block
+                # scalar it is text, and is judged.
+                if (mode == "bare" && line ~ /^[ \t]*#/) next
+                body = substr(line, RLENGTH + 1)
+                nlines++
+                if (nlines > 1) {
+                  report(FNR, "a uses value on the next line must be one line, and this is a second", first_token(body))
                   next
                 }
-                # `uses: owner/repo...@ref` on one line (external actions only).
-                if (line ~ /^[ \t]*-?[ \t]*uses:[ \t]*[^ \t]+@/) {
-                  v = line; sub(/^[ \t]*-?[ \t]*uses:/, "", v)
-                  emit(FNR, first_token(v), "")
+                if (mode == "bare" && (body ~ /^-([ \t]|$)/ || body ~ /^("[^"]*"|'[^']*'|[^ \t:"']+)[ \t]*:([ \t]|$)/)) {
+                  # A list or a mapping under the key: not a reference. The
+                  # line is read again below, as any other line.
+                  mode = ""
+                } else {
+                  judge(FNR, body, 0, 0)
+                  next
                 }
+              } else {
+                close_value()
               }
-              END { close_block() }' >"${tmp}/refs"
+            }
+            if (match(line, /^[ \t]*(-[ \t]*)*("uses"|'uses'|uses)[ \t]*:/)) {
+              rest = ltrim(substr(line, RLENGTH + 1))
+              pre = substr(line, 1, RLENGTH); sub(/("uses"|'uses'|uses)[ \t]*:$/, "", pre)
+              if (rest == "" || rest ~ /^#/) {
+                mode = "bare"; keycol = length(pre); nlines = 0; hline = FNR
+              } else if (rest ~ /^[>|][-+0-9]*[ \t]*(#.*)?$/) {
+                mode = "block"; keycol = length(pre); nlines = 0; hline = FNR
+              } else {
+                judge(FNR, rest, 0, 0)
+              }
+              next
+            }
+            # A `uses` key inside a flow mapping, `{ name: x, uses: ref }`.
+            s = line
+            while (match(s, /[{,][ \t]*("uses"|'uses'|uses)[ \t]*:/)) {
+              s = substr(s, RSTART + RLENGTH)
+              rest = ltrim(s)
+              if (rest == "" || rest ~ /^#/) report(FNR, "a uses key in a flow mapping whose value is not on its line is not read; write the step in block form", "")
+              else judge(FNR, rest, 1, 0)
+            }
+          }
+          END { close_value() }
+          AWK
+          : >"${tmp}/findings"
+          if [ -s "${tmp}/files" ]; then
+            LC_ALL=C sort "${tmp}/files" | tr '\n' '\0' |
+              LC_ALL=C xargs -0 awk -f "${tmp}/scan.awk" >"${tmp}/findings"
           fi
-          while IFS="$(printf '\t')" read -r file lineno value problem; do
-            [ -n "${file}" ] || continue
-            if [ -n "${problem}" ]; then
-              echo "::error file=${file},line=${lineno}::${problem}: ${value}"
-              rc=1
-              continue
-            fi
-            case "$value" in
-              ./*) continue ;;                  # local reusable workflow
-              docker://*@sha256:*) continue ;;  # digest-pinned container action
-            esac
-            ref="${value##*@}"
-            if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
-              echo "::error file=${file},line=${lineno}::unpinned action reference: ${value}"
-              rc=1
-            fi
-          done <"${tmp}/refs"
-          if [ "$rc" -eq 0 ]; then
-            echo "All action references under ${SCAN_DIR} are pinned to a 40-char SHA."
+          if [ -s "${tmp}/findings" ]; then
+            cat "${tmp}/findings"
+            exit 1
           fi
-          exit "$rc"
+          echo "All action references under ${SCAN_DIR} are pinned to a 40-char SHA."

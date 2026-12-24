@@ -84,6 +84,8 @@ cat >"${work}/bin/gh" <<'STUB'
 #                   that is not listed answers 404; status `none` answers
 #                   nothing at all (a network failure)
 #   STUB_OPEN_PR    the number `gh pr list` reports as open, or empty
+#   STUB_GUIDES     folder: the canonical style guide at a commit, one file
+#                   per commit, named by the commit
 set -euo pipefail
 echo "$*" >>"${STUB_LOG}"
 case "$1 ${2:-}" in
@@ -108,6 +110,14 @@ case "$1 ${2:-}" in
     status="$(awk -v r="${path%%/contents/*}" -v l="${path#*/contents/}" '$1 == r && $2 == l { print $3 }' "${STUB_STATUS}")"
     [ "${status:-404}" = "200" ] || exit 1
     echo "${path#*/contents/}"
+    ;;
+  "api -H")
+    # The canonical guide at a commit, raw: `api -H <accept>
+    # repos/<source>/contents/STYLE-GUIDE.md?ref=<commit>`. Answered from the
+    # file ${STUB_GUIDES}/<commit>; a commit with no file is a 404.
+    ref="${4##*ref=}"
+    [ -f "${STUB_GUIDES:-/nonexistent}/${ref}" ] || exit 1
+    cat "${STUB_GUIDES}/${ref}"
     ;;
   "api users/"*)
     echo "424242"
@@ -246,14 +256,17 @@ description: The page keeps this frontmatter.
 old_commit="0000000000000000000000000000000000000001"
 
 # make_target <name> <in-sync|out-of-sync> <with-branch|no-branch>
-#   [<no-page|page-current|page-stale|page-edited>]: a bare `origin` whose main
-# holds a copy and its lock, and a workspace laid out as the job's: canonical/
-# and target/. With a page state, main also holds the style guide page and its
-# lock: current (built from the canonical guide at an earlier commit), stale
-# (built from an earlier text of the guide) or edited by hand.
+#   [<no-page|page-current|page-stale|page-edited|page-wrong-commit>]: a bare
+# `origin` whose main holds a copy and its lock, and a workspace laid out as
+# the job's: canonical/ and target/. With a page state, main also holds the
+# style guide page and its lock: current (built from the canonical guide at an
+# earlier commit), stale (built from an earlier text of the guide), edited by
+# hand, or current but with a lock whose commit does not hold that text. The
+# folder guides/ holds what the canonical repository answers for the guide at
+# the lock's commit.
 make_target() {
   local ws="${work}/$1" seed="${work}/$1-seed" page_state="${4:-no-page}"
-  mkdir -p "${ws}/canonical/brand" "${ws}/tmp" "${seed}/src/styles"
+  mkdir -p "${ws}/canonical/brand" "${ws}/tmp" "${ws}/guides" "${seed}/src/styles"
   cp "${canonical}" "${ws}/canonical/brand/mif-brand.css"
   cp "${page_builder}" "${ws}/canonical/brand/style-guide-page.sh"
   printf '%s' "${guide_text}" >"${ws}/canonical/STYLE-GUIDE.md"
@@ -269,6 +282,11 @@ make_target() {
       "${seed}/docs/reference/style-guide.md.lock" "example-org/.github" "${old_commit}" >/dev/null
     if [ "${page_state}" = "page-edited" ]; then
       printf 'A line added by hand.\n' >>"${seed}/docs/reference/style-guide.md"
+    fi
+    if [ "${page_state}" = "page-wrong-commit" ]; then
+      printf '# Example style guide\n\nWhat that commit really holds.\n' >"${ws}/guides/${old_commit}"
+    else
+      cp "${ws}/tmp/earlier-guide.md" "${ws}/guides/${old_commit}"
     fi
   fi
   git init -q --bare "${ws}/origin.git"
@@ -308,6 +326,7 @@ sync() {
   code=0
   (cd "${ws}" &&
     env PATH="${work}/bin:${PATH}" STUB_LOG="${work}/gh.log" STUB_OPEN_PR="$2" GH_TOKEN=stub \
+      STUB_GUIDES="${ws}/guides" \
       GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false \
       APP_SLUG=stub-app REPO="example-org/site-a" BASE=main LOCKS="${locks}" \
       SOURCE="example-org/.github" COMMIT="${commit}" DRY_RUN="$3" \
@@ -452,8 +471,55 @@ make_target page-missing in-sync no-branch page-current
 git -C "${work}/page-missing/target" rm -q "${page}"
 git_quiet -C "${work}/page-missing/target" commit -q -m "remove the page"
 sync page-missing "" false
-check "sync, lock without a page: the step fails" exited 2
+check "sync, lock without a page: the step fails" exited 1
+check "sync, lock without a page: the failure names the page" grep -q "^::error::example-org/site-a: the style guide page ${page} could not be built" "${work}/sync.log"
 check "sync, lock without a page: nothing is opened" not_called '^pr create'
+
+# A page that cannot be built does not hold back the stylesheet: the copy is
+# synced and its pull request opened, and then the step fails for the page.
+make_target page-fails out-of-sync no-branch page-current
+git -C "${work}/page-fails/target" rm -q "${page}"
+git_quiet -C "${work}/page-fails/target" commit -q -m "remove the page"
+git_quiet -C "${work}/page-fails/target" push -q origin main
+sync page-fails "" false
+check "sync, page fails, stylesheet out of date: the stylesheet pull request is opened" called '^pr create --repo example-org/site-a --base main --head chore/brand-sync '
+check "sync, page fails, stylesheet out of date: the branch carries the stylesheet and its lock" branch_changes page-fails \
+  "src/styles/mif-brand.css src/styles/mif-brand.css.lock "
+check "sync, page fails, stylesheet out of date: the step fails after that" exited 1
+check "sync, page fails, stylesheet out of date: the failure names the page" grep -q "^::error::example-org/site-a: the style guide page ${page} could not be built" "${work}/sync.log"
+
+# A page that could not be built says nothing about whether the target is in
+# sync, so a stale pull request is left open.
+make_target page-fails-stale-pr in-sync with-branch page-current
+git -C "${work}/page-fails-stale-pr/target" rm -q "${page}"
+git_quiet -C "${work}/page-fails-stale-pr/target" commit -q -m "remove the page"
+sync page-fails-stale-pr 7 false
+check "sync, page fails, stale pull request open: it is not closed" not_called '^pr close'
+check "sync, page fails, stale pull request open: the step fails" exited 1
+
+# A kept lock is checked: its commit must hold STYLE-GUIDE.md with the lock's
+# sha256. One that does not is written again, with the canonical commit.
+make_target page-current-checked in-sync no-branch page-current
+sync page-current-checked "" false
+check "sync, lock's commit holds the guide: the canonical repository is asked for it" called "contents/STYLE-GUIDE.md?ref=${old_commit}"
+check "sync, lock's commit holds the guide: nothing is opened" not_called '^pr create'
+
+make_target wrong-commit in-sync no-branch page-wrong-commit
+sync wrong-commit "" false
+check "sync, lock's commit does not hold the guide: a pull request is opened" called '^pr create '
+check "sync, lock's commit does not hold the guide: the page and the lock are written again" branch_changes wrong-commit "${page} ${page}.lock "
+check "sync, lock's commit does not hold the guide: the page names the canonical commit" branch_page_has wrong-commit "/blob/${commit}/STYLE-GUIDE.md)."
+if [ "$(on_branch wrong-commit "${page}.lock")" = "${want_lock}" ]; then
+  ok "sync, lock's commit does not hold the guide: the lock records the canonical commit"
+else
+  not_ok "sync, lock's commit does not hold the guide: the lock records the canonical commit" \
+    "lock on the branch:" "$(on_branch wrong-commit "${page}.lock")" "$(cat "${work}/sync.log")"
+fi
+
+make_target unknown-commit in-sync no-branch page-current
+rm "${work}/unknown-commit/guides/${old_commit}"
+sync unknown-commit "" false
+check "sync, lock's commit is not in the canonical repository: the lock is written again" branch_changes unknown-commit "${page} ${page}.lock "
 
 echo
 echo "workflow tests: ${passed} passed, ${failed} failed"

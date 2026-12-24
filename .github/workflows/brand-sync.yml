@@ -23,6 +23,16 @@ name: brand-sync
 # Every run looks at both. A push that changed one file still brings the other
 # up to date in a target that lags, in the one pull request.
 #
+# A page lock whose sha256 is the guide's is kept with its commit, as a
+# stylesheet lock is. Before that, the job asks this repository for
+# STYLE-GUIDE.md at the lock's commit and compares its sha256 with the lock's;
+# a lock that does not hold is written again with the canonical commit. The
+# commit is not checked against the default branch here.
+#
+# A page that cannot be built (no page beside the lock, or a link the builder
+# refuses) does not hold back the stylesheet: the copy is synced and its pull
+# request opened, and then the step fails, naming the page.
+#
 # DISCOVERY, not a list. A site repository is any unarchived org repository
 # whose default branch holds `src/styles/mif-brand.css.lock` or
 # `site/src/styles/mif-brand.css.lock` (the two places style-gate looks), or
@@ -217,6 +227,9 @@ jobs:
           LOCKS: ${{ matrix.locks }}
           SOURCE: ${{ github.repository }}
           COMMIT: ${{ github.sha }}
+          # Reads STYLE-GUIDE.md at a lock's commit from this repository. The
+          # App token above is scoped to the target repository alone.
+          SOURCE_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry-run || false }}
         run: |
           set -euo pipefail
@@ -231,17 +244,56 @@ jobs:
           changed=()
           css_changed=0
           page_changed=0
+          page_failed=""
+          # finish: every way out of this script after the copies are made.
+          # A page that could not be built fails the step here, after the
+          # stylesheet has been committed, pushed and put in a pull request.
+          finish() {
+            if [ -n "${page_failed}" ]; then
+              echo "::error::${REPO}: the style guide page docs/reference/style-guide.md could not be built (${page_failed}). Any stylesheet change was still synced."
+              exit 1
+            fi
+            exit 0
+          }
           # shellcheck disable=SC2086 # LOCKS is a space-separated list of fixed paths
           for lock in ${LOCKS}; do
             copy="${lock%.lock}"
             if [ "${lock}" = "docs/reference/style-guide.md.lock" ]; then
-              # The page that publishes the style guide. The builder writes
-              # the page and the lock only where they differ from what the
-              # guide gives, and prints what it wrote. A lock with no page
-              # beside it stops the step: the builder exits 2.
-              [ -f "${guide}" ] || { echo "::error::STYLE-GUIDE.md is missing at ${COMMIT}"; exit 1; }
+              # The page that publishes the style guide. A page that cannot
+              # be built must not hold back the stylesheet: the failure is
+              # kept, the loop goes on, and the step fails at its end.
+              if [ ! -f "${guide}" ]; then
+                page_failed="STYLE-GUIDE.md is missing at ${COMMIT}"
+                continue
+              fi
+              # The builder keeps the commit of a lock that records the
+              # guide's sha256. Before it does, check that the lock tells the
+              # truth: the canonical repository must hold STYLE-GUIDE.md with
+              # that sha256 at that commit. A lock that fails this is removed,
+              # so the builder writes a new one with the canonical commit. A
+              # request that fails is treated the same way.
+              if [ -f "${lock}" ] && [ ! -L "${lock}" ]; then
+                locked="$(tr -d '\n\r' < "${lock}" | sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+                locked_sha="$(tr -d '\n\r' < "${lock}" | sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+                if ! printf '%s' "${locked}" | grep -Eq '^[0-9a-f]{40}$' ||
+                  ! GH_TOKEN="${SOURCE_TOKEN:-${GH_TOKEN}}" gh api -H "Accept: application/vnd.github.raw+json" \
+                    "repos/${SOURCE}/contents/STYLE-GUIDE.md?ref=${locked}" > "${RUNNER_TEMP}/guide-at-lock" ||
+                  [ "$(sha256sum < "${RUNNER_TEMP}/guide-at-lock" | awk '{print $1}')" != "${locked_sha}" ]; then
+                  echo "::notice::${REPO}: ${lock} records commit '${locked}', where ${SOURCE} does not hold STYLE-GUIDE.md with the lock's sha256 — the lock is written again"
+                  rm -f "${lock}"
+                fi
+              fi
+              # The builder writes the page and the lock only where they
+              # differ from what the guide gives, and prints what it wrote.
+              # It writes nothing when it fails (a lock with no page beside
+              # it, a link it refuses), and says why on stderr.
+              page_rc=0
               bash "${page_builder}" "${guide}" "${copy}" "${lock}" "${SOURCE}" "${COMMIT}" \
-                > "${RUNNER_TEMP}/page-written"
+                > "${RUNNER_TEMP}/page-written" || page_rc=$?
+              if [ "${page_rc}" -ne 0 ]; then
+                page_failed="style-guide-page.sh exited ${page_rc}; its message is above"
+                continue
+              fi
               if [ ! -s "${RUNNER_TEMP}/page-written" ]; then
                 echo "${REPO}: ${copy} is already in sync"
                 continue
@@ -280,6 +332,9 @@ jobs:
           }
 
           if [ "${#changed[@]}" -eq 0 ]; then
+            # A page that could not be built says nothing about whether this
+            # repository is in sync: leave any open pull request alone.
+            [ -z "${page_failed}" ] || finish
             echo "::notice::${REPO} is already in sync with ${SOURCE}@${COMMIT} — nothing to copy"
             # A sync branch left over from an earlier canonical commit is now
             # stale: the canonical file was reverted, or its change reached
@@ -320,14 +375,14 @@ jobs:
           git add -- "${changed[@]}"
           if git diff --cached --quiet; then
             echo "::notice::${REPO}: nothing to commit"
-            exit 0
+            finish
           fi
           git commit -q -m "chore(brand): sync ${what} to ${SOURCE}@${COMMIT:0:12}"
           git show --stat --format='%H %s' HEAD
 
           if [ "${DRY_RUN}" = "true" ]; then
             echo "::notice::dry run — ${REPO} would be updated; nothing pushed"
-            exit 0
+            finish
           fi
 
           # One branch, so one pull request per repository: a newer canonical
@@ -375,3 +430,4 @@ jobs:
             gh pr create --repo "${REPO}" --base "${BASE}" --head "${branch}" \
               --title "${title}" --body-file "${RUNNER_TEMP}/body.md"
           fi
+          finish

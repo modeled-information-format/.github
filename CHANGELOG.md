@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SHA, with `./` paths and digest-pinned containers exempt. Such a reference
   was never checked. A folded value with a second line, or with no line under
   it, fails.
+- **[CI]**: `pin-check` reads more spellings in a YAML file: a quoted key, a
+  key with a space before the colon, a one-line flow mapping, and a value with
+  no `@`, such as `docker://alpine:3.8`, which now fails. One pair of quotes
+  around a value is taken off, and the ref is everything after the first `@`.
+  A value that is a YAML anchor, alias or tag, and a quoted value that does
+  not end on its line, fail. A `uses` key that holds a list or a mapping is
+  not a reference and is not judged. A scan folder that is missing or empty
+  fails. The workflow's header says what is read and what is not.
 - **[Style gate]**: the docs-folders rule judges the name of a tracked link
   to a folder directly under `docs/` or a site's content folder, as it judges
   a folder's. A link named `tutorial`, `how-tos`, `howto`, `guides`,
@@ -22,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `decisions` or `adrs`: the link to the decision records is named `adr`. The
   `mif-rs` exception now also covers its link
   `site/src/content/docs/references`, while it leads to `docs/references`, in
-  that repository only.
+  that repository only. A wrong-named link whose target leaves the repository
+  or leads to nothing tracked is reported too, once.
 - **[Style gate]**: the hex-color, banned-word and docs-folders rules read
   site pages reached through a tracked `src/content/docs` link, such as a
   repository's `docs/` folder. A link that points outside the repository
@@ -81,7 +90,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `STYLE-GUIDE.md` changes, it rebuilds `docs/reference/style-guide.md` and
   the `style-guide.md.lock` beside it in each unarchived repository that holds
   that lock, in the same pull request as a stylesheet sync. The page keeps its
-  own frontmatter. `brand/style-guide-page.sh` builds the page.
+  own frontmatter. `brand/style-guide-page.sh` builds the page: it makes each
+  relative link and image address absolute, and stops on one it cannot. A
+  page that cannot be built does not hold back the stylesheet sync; the step
+  fails after the stylesheet pull request is opened. A kept lock is checked
+  against `STYLE-GUIDE.md` at its commit.
 - **[Tests]**: tests for the page builder and for the script inside
   `pin-check.yml`, run by `brand/tests/run.sh`.
 - **[Lint]**: the canonical `.editorconfig` and `.markdownlint.json` at the
@@ -96,7 +109,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   how the style guide page is updated.
 - **[Docs]**: `docs/README.md` and `docs/adr/README.md` link to pages that
   exist: the `MIF` records at `docs/adr/`, and the docs site's `how-to` and
-  `explanation` sections. The task list ticks the tasks that are merged.
+  `explanation` sections. `docs/onboarding/RUNBOOK.md` no longer lists three
+  repositories that do not exist. The task list ticks the tasks that are
+  merged.
 - **[Style guide]**: states five decisions. `MIF` keeps its existing documents
   flat in `docs/`, since its specification cites them by path. Plans and
   specs go in `docs/specs/<topic>/` or `docs/plans/<topic>/`. markdownlint

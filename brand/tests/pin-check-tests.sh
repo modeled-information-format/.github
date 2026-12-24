@@ -8,7 +8,10 @@
 # What is tested: a reference on the `uses:` line, and a reference on the line
 # after `uses: >-`, `uses: >`, `uses: |` or a bare `uses:`, are judged the same
 # way. A full 40-character commit SHA passes; a tag, a branch, a short SHA or
-# no ref fails; `./` and `docker://...@sha256:` are exempt in both forms.
+# no ref fails; `./` and `docker://...@sha256:` are exempt in both forms. Then
+# the other spellings the workflow's header lists, the forms it fails closed,
+# what it reads in a file that is not YAML, and a scan folder that is missing
+# or empty.
 #
 # Usage: bash brand/tests/pin-check-tests.sh   (also run by run.sh)
 
@@ -269,6 +272,182 @@ pin_check "${t}"
 expect "folded: a composite action under the scan folder is read" 1 \
   ".github/actions/build/action.yml 5 actions/checkout@v7
 "
+
+# ---- a bare `uses:`: comments, and a key that is not a reference ---------------
+
+# A comment line between a bare `uses:` and its value is not the value. A
+# `uses:` key that holds a list or a mapping is not a step or job reference
+# (GitHub accepts only a string there), so it is not judged.
+t="$(tree bare-uses)"
+cat >"${t}/.github/workflows/a.yml" <<EOF
+jobs:
+  c:
+    steps:
+      - name: a comment, then a pinned reference
+        uses:
+          # pinned below
+          actions/cache@${sha}
+      - name: a comment, then a tag
+        uses:
+          # a comment
+          actions/checkout@v7
+      - name: not a reference
+        uses: ./.github/actions/x
+        with:
+          uses:
+            - a
+            - b
+          other:
+            uses:
+              key: value
+          inline-list:
+            uses: [a, b]
+          inline-map:
+            uses: { a: b }
+EOF
+pin_check "${t}"
+expect "bare uses: a comment line is skipped; a list or a mapping is not a reference" 1 \
+  ".github/workflows/a.yml 11 actions/checkout@v7
+"
+
+# ---- anchors, aliases and tags -------------------------------------------------
+
+t="$(tree anchors)"
+cat >"${t}/.github/workflows/a.yml" <<EOF
+jobs:
+  c:
+    steps:
+      - uses: &co actions/checkout@${sha}
+      - uses: *co
+      - uses: !!str actions/checkout@${sha}
+      - uses:
+          *co
+      - uses:
+          &again actions/cache@${sha}
+EOF
+pin_check "${t}"
+expect "an anchor, an alias or a tag as the value fails, inline and on the next line" 1 \
+  ".github/workflows/a.yml 4 &co
+.github/workflows/a.yml 5 *co
+.github/workflows/a.yml 6 !!str
+.github/workflows/a.yml 8 *co
+.github/workflows/a.yml 10 &again
+"
+
+# ---- every spelling of the key and the value ----------------------------------
+
+t="$(tree spellings)"
+cat >"${t}/.github/workflows/a.yml" <<EOF
+jobs:
+  c:
+    steps:
+      - { uses: actions/checkout@v4 }
+      - { name: x, uses: actions/cache@${sha}, with: { a: b } }
+      - "uses": actions/checkout@v5
+      - 'uses': actions/cache@${sha}
+      - uses : actions/checkout@v6
+      - uses: "actions/checkout@
+          v7"
+      - uses: docker://alpine:3.8
+      - uses: ./local
+      - uses: docker://alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      - uses: actions/upload-artifact
+      - { name: y, uses:
+          actions/checkout@v8 }
+EOF
+pin_check "${t}"
+expect "a flow mapping, a quoted key, a spaced key, a split quoted value and a value with no @ are read" 1 \
+  ".github/workflows/a.yml 4 actions/checkout@v4
+.github/workflows/a.yml 6 actions/checkout@v5
+.github/workflows/a.yml 8 actions/checkout@v6
+.github/workflows/a.yml 9 \"actions/checkout@
+.github/workflows/a.yml 11 docker://alpine:3.8
+.github/workflows/a.yml 14 actions/upload-artifact
+.github/workflows/a.yml 15 (no reference)
+"
+
+# ---- quotes, and where the ref starts -----------------------------------------
+
+t="$(tree quotes)"
+cat >"${t}/.github/workflows/a.yml" <<EOF
+jobs:
+  c:
+    steps:
+      - uses: "actions/cache@${sha}"
+      - uses: 'actions/cache@${sha}' # v5
+      - uses: "actions/checkout@v7"
+      - uses:
+          "actions/cache@${sha}"
+      - uses: "actions/cache @${sha}"
+EOF
+pin_check "${t}"
+expect "one pair of surrounding quotes is taken off before judging" 1 \
+  ".github/workflows/a.yml 6 actions/checkout@v7
+.github/workflows/a.yml 9 actions/cache @${sha}
+"
+
+# The ref is everything after the FIRST @: a branch named x@<40 hex> is a
+# branch.
+t="$(tree first-at)"
+cat >"${t}/.github/workflows/a.yml" <<EOF
+jobs:
+  c:
+    steps:
+      - uses: example-org/action@feature@${sha}
+      - uses: >-
+          example-org/action@v1@${sha}
+EOF
+pin_check "${t}"
+expect "the ref starts at the first @" 1 \
+  ".github/workflows/a.yml 4 example-org/action@feature@${sha}
+.github/workflows/a.yml 6 example-org/action@v1@${sha}
+"
+
+# ---- files that are not YAML ----------------------------------------------------
+
+# Read as on main: a reference with an @ on the \`uses:\` line, and nothing
+# else. A bare \`uses:\` or a folded one in a Markdown file is prose or an
+# example, and a workflow runner never reads it.
+t="$(tree not-yaml)"
+mkdir -p "${t}/.github/docs"
+cat >"${t}/.github/docs/notes.md" <<EOF
+# Notes
+
+- uses:
+
+A step that
+uses: >-
+  actions/checkout@v7
+
+    uses: actions/checkout@v4
+    uses: actions/cache@${sha}
+
+uses: actions/checkout
+EOF
+printf 'jobs: {}\n' >"${t}/.github/workflows/a.yml"
+pin_check "${t}"
+expect "a file that is not YAML is read as on main: one-line references only" 1 \
+  ".github/docs/notes.md 9 actions/checkout@v4
+"
+
+# ---- the scan folder -------------------------------------------------------------
+
+rm -rf "${work}/no-dir"
+mkdir -p "${work}/no-dir"
+pin_check "${work}/no-dir"
+if [ "${code}" -ne 0 ] && grep -q '^::error::.*is not a directory' "${work}/out"; then
+  ok "a scan folder that does not exist fails"
+else
+  not_ok "a scan folder that does not exist fails" "exit code ${code}" "$(cat "${work}/out")"
+fi
+
+mkdir -p "${work}/no-dir/.github/workflows"
+pin_check "${work}/no-dir"
+if [ "${code}" -ne 0 ] && grep -q '^::error::.*holds no file' "${work}/out"; then
+  ok "a scan folder that holds no file fails"
+else
+  not_ok "a scan folder that holds no file fails" "exit code ${code}" "$(cat "${work}/out")"
+fi
 
 # A folder with no `uses:` at all passes.
 t="$(tree none)"

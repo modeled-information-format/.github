@@ -531,7 +531,14 @@ this file. It has three parts:
    it.
 2. A note that names the commit of this repository the text is from.
 3. This guide, without its title line, and with each relative link made an
-   absolute link to this repository on github.com.
+   absolute link to this repository on github.com. A relative image goes to
+   the file's raw address.
+
+So a link in this guide is written relative to the repository root, such as
+`brand/mif-brand.css`, or as an anchor or a full URL. The build of the page
+stops, and names the line, on an address it cannot make absolute: one that
+starts with `/`, one with a `..` part, a relative `href` or `src` in HTML, or
+a reference-style link definition with a relative target.
 
 A lock file sits beside the page, `docs/reference/style-guide.md.lock`. It has
 the same four fields as a stylesheet lock.

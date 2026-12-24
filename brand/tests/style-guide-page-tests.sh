@@ -63,10 +63,21 @@ The rules. [ADR-014](docs/adr/ADR-014-org-style-standard.md) records them.
 
 See [How copies are
 updated](#how-copies-are-updated), [the site](https://example.org/a/),
-[a root path](/docs/) and [a section](docs/README.md#plans).
+and [a section](docs/README.md#plans).
 
 A code span is data: `[text](brand/x.md)`, and so is a lone ` backtick
 before [a link](brand/banned-words.txt).
+
+A code span may cross a line: `[first](brand/in-a-span.md) and
+[second](brand/also-in-a-span.md)` and then [after the span](brand/after.md).
+
+![The logo](brand/skill/assets/logo.svg) and a linked image,
+[![CI](docs/badge.svg)](docs/ci.md), then [spaces]( brand/spaced.md ),
+[angles](<brand/my file.md>) and [parentheses](brand/a(b).md).
+
+<a href="https://example.org/">An absolute address in HTML</a> is fine.
+
+    indented code with no relative link: [x](#anchor)
 
 ```markdown
 [![CI](...)](...)
@@ -152,7 +163,23 @@ check "first run: a fragment stays on a rewritten link" page_has a \
   "(https://github.com/${repo}/blob/main/docs/README.md#plans)"
 check "first run: an anchor is left alone" page_has a 'updated](#how-copies-are-updated)'
 check "first run: an absolute URL is left alone" page_has a '[the site](https://example.org/a/)'
-check "first run: a root-relative path is left alone" page_has a '[a root path](/docs/)'
+# shellcheck disable=SC2016 # the backticks are Markdown
+check "first run: a code span that crosses a line is left alone" page_has a '`[first](brand/in-a-span.md) and'
+check "first run: a code span that crosses a line is left alone (second line)" page_has a '[second](brand/also-in-a-span.md)`'
+check "first run: a link after such a span is rewritten" page_has a \
+  "[after the span](https://github.com/${repo}/blob/main/brand/after.md)"
+check "first run: a relative image goes to the raw address" page_has a \
+  "![The logo](https://raw.githubusercontent.com/${repo}/main/brand/skill/assets/logo.svg)"
+check "first run: a linked image: the image is raw, the link is a page" page_has a \
+  "[![CI](https://raw.githubusercontent.com/${repo}/main/docs/badge.svg)](https://github.com/${repo}/blob/main/docs/ci.md)"
+check "first run: spaces around a target are taken off" page_has a \
+  "[spaces](https://github.com/${repo}/blob/main/brand/spaced.md)"
+check "first run: a target in angle brackets keeps them" page_has a \
+  "[angles](<https://github.com/${repo}/blob/main/brand/my file.md>)"
+check "first run: a target that holds parentheses is read whole" page_has a \
+  "[parentheses](https://github.com/${repo}/blob/main/brand/a(b).md)"
+check "first run: an absolute HTML address is left alone" page_has a '<a href="https://example.org/">'
+check "first run: indented text with no relative link is copied" page_has a '    indented code with no relative link: [x](#anchor)'
 # shellcheck disable=SC2016 # the backticks are Markdown
 check "first run: a link inside a code span is left alone" page_has a '`[text](brand/x.md)`'
 check "first run: a lone backtick does not hide the link after it" page_has a \
@@ -247,6 +274,46 @@ check "a short commit: exit 2" exited 2
 build d "${work}/no-such-file.md" "${c1}"
 check "no source file: exit 2" exited 2
 check "refused runs write no lock" test ! -e "${work}/d/style-guide.md.lock"
+
+# A page or a lock that is a symbolic link is not written through.
+new_page e
+mv "${work}/e/style-guide.md" "${work}/e/real-page.md"
+ln -s real-page.md "${work}/e/style-guide.md"
+build e "${work}/source-1.md" "${c1}"
+check "a page that is a symbolic link: exit 2" exited 2
+check "a page that is a symbolic link: the file behind it is left as it was" grep -Fq 'Old text.' "${work}/e/real-page.md"
+new_page f
+printf '{}\n' >"${work}/f/real.lock"
+ln -s real.lock "${work}/f/style-guide.md.lock"
+build f "${work}/source-1.md" "${c1}"
+check "a lock that is a symbolic link: exit 2" exited 2
+check "a lock that is a symbolic link: the page is left as it was" page_has f 'Old text.'
+
+# ---- a target that cannot be made absolute fails the build ----------------------
+
+# refused <label> <text of the source's third line> : the build exits 2, names
+# line 3 of the source, and leaves the page as it was.
+n=0
+refused() {
+  n=$((n + 1))
+  new_page "r${n}"
+  printf '# Title\n\n%s\n' "$2" >"${work}/r${n}.md"
+  build "r${n}" "${work}/r${n}.md" "${c1}"
+  if [ "${code}" -eq 2 ] && grep -Fq "r${n}.md:3:" "${work}/out" && page_has "r${n}" 'Old text.' &&
+    [ ! -e "${work}/r${n}/style-guide.md.lock" ]; then
+    ok "refused, naming the line: $1"
+  else
+    not_ok "refused, naming the line: $1" "exit code ${code}" "$(cat "${work}/out")"
+  fi
+}
+refused "a target that climbs out with .." 'See [the other repo](../other/README.md).'
+refused "a target with .. in the middle" 'See [it](brand/../../other.md).'
+refused "a root-relative target" 'See [the docs](/docs/).'
+refused "a relative image that climbs out" '![x](../x.png)'
+refused "an HTML href with a relative address" 'See <a href="brand/x.md">the file</a>.'
+refused "an HTML src with a relative address" '<img src=brand/x.png alt="x">'
+refused "a reference-style definition with a relative target" '[label]: brand/x.md'
+refused "a relative link in indented text" '    [x](brand/x.md)'
 
 # ---- the real guide -------------------------------------------------------------
 
