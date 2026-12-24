@@ -2,7 +2,7 @@
 id: b4212413-f5b8-48c0-b157-014b4abc71a1
 type: procedural
 created: '2026-12-23T22:27:23Z'
-modified: '2026-12-24T12:54:08Z'
+modified: '2026-12-24T14:00:00Z'
 namespace: spec/kiro/tasks/org-style
 title: 'Tasks: Org-wide MIF style alignment'
 tags:
@@ -277,6 +277,21 @@ The open question on docs folders for `research-harness-console` and
   - [ ] 22.3 Confirm all 20 default branches pass it
   - [ ] 22.4 Remove every worktree and branch this plan created
   - _Requirements: 7.4, 7.6, 9.3_
+
+## Follow-up: the gate
+
+- [ ] 23. Gate: a style or script tag named in a code span opens style mode;
+      fix with a differential test against the current gate
+  - [ ] 23.1 A closing fence line that ends with a carriage return (CRLF) is
+        not read as closing the fence
+  - [ ] 23.2 A fence that opens on a list-marker line is not read as a fence
+  - [ ] 23.3 A self-closed tag whose name starts with `style` or `script`,
+        such as a `StyleSwatch` component or a script element with a `src`,
+        opens style or script mode
+  - [ ] 23.4 The banned-word rule shares the two fence faults, 23.1 and 23.2
+  - [ ] 23.5 The frontmatter of an `.astro` file with CRLF line endings is
+        not read as frontmatter
+  - _Requirements: 7.2_
 
 Requirements 9.1, 9.3 and 9.4 apply to every task above through the shared
 Audit, Gate, PR, Preview and Merge steps.

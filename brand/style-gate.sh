@@ -17,10 +17,8 @@
 #                    canonical file at the commit the lock records, and that
 #                    commit is on the canonical repository's default branch
 #   hex-color        no hard-coded hex color in site source outside mif-brand.css
-#                    (in Markdown, fenced code and a code span that opens and
-#                    closes on one line are data and are not read; a span
-#                    never crosses a line, so a value in a span that wraps is
-#                    reported)
+#                    (in Markdown, fenced code and inline code spans are data
+#                    and are not read)
 #   banned-word      no banned word in README.md or docs prose
 #   adr-location     decision records live at docs/adr/ADR-NNN-kebab-title.md
 #   docs-folders     the Diataxis folders are named tutorials, how-to,
@@ -62,32 +60,6 @@
 #
 # The reusable workflow sets none of the three STYLE_GATE_CANONICAL_* hooks: in
 # CI a lock's commit is always checked against the real default branch.
-#
-# What hex-color reads in a Markdown or MDX page:
-#   - A fenced block is not read. A fence may open on a list-marker line
-#     (`- ```css`), and its closing line may end with a carriage return.
-#   - A code span is read on one line: a run of backticks, closed by the next
-#     run of exactly that length on the same line. A value inside it is data.
-#     A run with no partner on its line is plain text. A span never crosses a
-#     line, so a value in a span that wraps is reported.
-#   - A tag named inside such a span, `<style>`, opens no style or script
-#     block. A <style or <script tag opens one only when the name is whole
-#     (<StyleSwatch is another element) and the tag does not end with `/>` on
-#     its line.
-#   - A quoted style attribute is looked for in the line as written: a hex
-#     value in style="..." is reported, between backticks or not.
-#   - In MDX, a backtick pair opened inside a JSX expression, `{` ... `}`, is
-#     a template literal and its value is reported. The expression is followed
-#     across lines, up to the next blank line.
-# Not read, so not reported:
-#   - a backslash before a backtick: \` opens and closes a span like any
-#     other backtick
-#   - a value in an attribute other than style that stands between two
-#     backticks of its line, as in title="`" fill="#1f2937" alt="`"
-#   - a JSX expression that runs across a blank line
-#   - in Markdown prose after a tag named in a code span: a token of 3 or 4
-#     decimal digits (#123) with no CSS property before it. It is read as an
-#     issue reference, as anywhere else in prose.
 #
 # Dependencies: bash (3.2 or later), git, grep, sed, awk, curl, and sha256sum
 # or shasum. The awk programs use no interval expressions, so they run under
@@ -860,86 +832,56 @@ function lastidx(s, t,    p, base, k) {
   return p
 }
 # After reading s, are we inside an open/close pair? carry is the state before.
-function inside(s, carry, startmark, endmark,    o, c) {
-  o = lastidx(s, startmark); c = lastidx(s, endmark)
+function inside(s, carry, opener, closer,    o, c) {
+  o = lastidx(s, opener); c = lastidx(s, closer)
   if (o == 0 && c == 0) return carry
   return (o > c) ? 1 : 0
 }
-# Position of the last tag in s (lowercase) that starts with t, `<style` or
-# `</style`, or 0. The name must end there: <styleswatch is another element.
-# With selfclosed set, a tag that ends with `/>` on this line is passed over:
-# <script src="x" /> opens nothing.
-function lasttag(s, t, selfclosed,    p, base, k, rest, g) {
-  p = 0; base = 0
-  while ((k = index(substr(s, base + 1), t)) > 0) {
-    base += k
-    rest = substr(s, base + length(t))
-    if (rest ~ /^[a-z0-9_:.-]/) continue
-    if (selfclosed) {
-      g = index(rest, ">")
-      if (g > 1 && substr(rest, g - 1, 1) == "/") continue
-    }
-    p = base
-  }
-  return p
-}
-# After reading s (lowercase), is a <style> or <script> element open? name is
-# "style" or "script"; carry is the state before.
-function tagopen(s, carry, name,    o, c) {
-  o = lasttag(s, "<" name, 1); c = lasttag(s, "</" name, 0)
-  if (o == 0 && c == 0) return carry
-  return (o > c) ? 1 : 0
-}
-# Length of the run of backticks that starts at character i of s.
-function tickrun(s, i,    k) {
-  k = 0
-  while (substr(s, i + k, 1) == "`") k++
-  return k
-}
-# readspans: the code spans of one Markdown line s, read left to right. A
-# span opens with a run of backticks and closes at the next run of exactly
-# that length on the same line. A run with no such partner on its line is
-# plain text and opens nothing. A span never crosses a line.
-#
-# Span q runs from column ls[q] (its opening run) to le[q] (the end of its
-# closing run); nls is how many there are. lj[q] is set, in MDX only, when the
-# opening run stands inside a JSX expression, `{` ... `}`: that pair is a
-# JavaScript template literal (color={`#34d3e8`}), code the page runs, not a
-# code span. depth is how many JSX expressions are open where the line
-# starts; jsxend is how many are open where it ends. A brace inside a code
-# span opens nothing, and neither does an escaped one, \{.
-function readspans(s, depth,    n, i, ch, k, j, r, at, p) {
-  nls = 0; n = length(s); i = 1
+# Is the text between `before` and `after` inside a Markdown code span that
+# opens and closes on this line? A span opens with a run of backticks and
+# closes with a run of the same length; a run with no partner is plain text.
+function incodespan(before, after,    i, n, k, open, rest) {
+  n = length(before); open = 0; i = 1
   while (i <= n) {
-    ch = substr(s, i, 1)
-    if (ch != "`") {
-      if (!mdx) {
-        # Nothing but a backtick matters: go to the next one.
-        p = index(substr(s, i), "`")
-        if (p == 0) break
-        i += p - 1
-        continue
-      }
-      if (ch == "\\" && substr(s, i + 1, 1) ~ /[{}]/) { i += 2; continue }
-      if (ch == "{") depth++
-      else if (ch == "}" && depth > 0) depth--
-      i++
+    if (substr(before, i, 1) != "`") { i++; continue }
+    k = runlen(substr(before, i), "`")
+    if (open == 0) open = k
+    else if (open == k) open = 0
+    i += k
+  }
+  if (open == 0) return 0
+  rest = after; n = length(rest); i = 1
+  while (i <= n) {
+    if (substr(rest, i, 1) != "`") { i++; continue }
+    k = runlen(substr(rest, i), "`")
+    if (k == open) return 1
+    i += k
+  }
+  return 0
+}
+# MDX: does `before` end inside a backtick pair that was opened inside a JSX
+# expression, `{` ... `}`, of this line? That is a JavaScript template literal
+# (color={`#34d3e8`}), not a Markdown code span. A brace inside a code span,
+# `{ color: #34d3e8 }`, opens nothing, and neither does an escaped one, \{.
+function jsxliteral(before,    i, n, ch, k, open, depth, at) {
+  n = length(before); open = 0; depth = 0; at = 0; i = 1
+  while (i <= n) {
+    ch = substr(before, i, 1)
+    if (ch == "`") {
+      k = runlen(substr(before, i), "`")
+      if (open == 0) { open = k; at = depth }
+      else if (open == k) open = 0
+      i += k
       continue
     }
-    k = tickrun(s, i)
-    at = 0; j = i + k
-    while (j <= n) {
-      if (substr(s, j, 1) != "`") { j++; continue }
-      r = tickrun(s, j)
-      if (r == k) { at = j; break }
-      j += r
+    if (open == 0) {
+      if (ch == "\\" && substr(before, i + 1, 1) ~ /[{}]/) { i += 2; continue }
+      if (ch == "{") depth++
+      else if (ch == "}" && depth > 0) depth--
     }
-    if (at > 0) {
-      nls++; ls[nls] = i; le[nls] = at + k - 1; lj[nls] = (depth > 0)
-      i = at + k
-    } else i += k
+    i++
   }
-  jsxend = depth
+  return (open > 0 && at > 0)
 }
 # Where script text s ends: "code", "str" (in a string literal) or "comment".
 # block says whether s starts inside a block comment; jsend says whether it
@@ -969,7 +911,7 @@ function jsstate(s, block,    i, n, ch, nx, q) {
   return (q != "") ? "str" : "code"
 }
 FNR == 1 {
-  fence = ""; flen = 0; infm = 0; jsxdepth = 0
+  fence = ""; flen = 0
   fname = FILENAME; sub(/^\.\//, "", fname)
   ext = fname; sub(/.*\./, "", ext); ext = tolower(ext)
   md = (ext == "md" || ext == "mdx")
@@ -982,47 +924,24 @@ FNR == 1 {
 md {
   # Fenced code blocks are examples, not styling: skip them.
   t = $0; sub(/^[ \t>]*/, "", t)
+  c = substr(t, 1, 1)
   if (fence == "") {
-    # A fence may open on the line of a list marker: `- ```css`.
-    while (sub(/^([-*+]|[0-9]+[.)])[ \t]+/, "", t)) sub(/^[ \t>]*/, "", t)
-    c = substr(t, 1, 1)
     # CommonMark: a backtick fence has no backtick in its info string, so
     # ```inline``` code is a code span and opens nothing.
     if ((c == "`" || c == "~") && runlen(t, c) >= 3 &&
         !(c == "`" && index(substr(t, runlen(t, c) + 1), "`") > 0)) { fence = c; flen = runlen(t, c); next }
   } else {
-    c = substr(t, 1, 1)
     if (c == fence && runlen(t, c) >= flen) {
       rest = substr(t, runlen(t, c) + 1)
-      # \r: the line of a file with CRLF line endings.
-      if (rest ~ /^[ \t\r]*$/) { fence = ""; flen = 0 }
+      if (rest ~ /^[ \t]*$/) { fence = ""; flen = 0 }
     }
     next
   }
-  # YAML front matter: its braces are not JSX.
-  if (FNR == 1 && $0 ~ /^---[ \t\r]*$/) infm = 1
-  else if (infm && $0 ~ /^(---|\.\.\.)[ \t\r]*$/) infm = 0
 }
 # An Astro file opens with its script, between two --- lines.
 astro && FNR == 1 && /^---[ \t]*$/ { frontmatter = 1; next }
 astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
 {
-  # low is the line in lowercase. mlow is the same with each code span of a
-  # Markdown line blanked out: a tag named in a span, `<style>`, is text the
-  # page shows, and opens no style or script block.
-  low = tolower($0); mlow = low; nls = 0
-  if (md) {
-    # An MDX expression may cross lines, up to the next blank line.
-    if ($0 ~ /^[ \t\r]*$/) jsxdepth = 0
-    jsxend = jsxdepth
-    if (index($0, "`") > 0 || (mdx && $0 ~ /[{}]/)) readspans($0, jsxdepth)
-    if (nls > 0 && low ~ /<\/?(style|script)/) {
-      for (q = 1; q <= nls; q++) {
-        if (lj[q]) continue
-        mlow = substr(mlow, 1, ls[q] - 1) sprintf("%" (le[q] - ls[q] + 1) "s", "") substr(mlow, le[q] + 1)
-      }
-    }
-  }
   line = $0; off = 0
   while (match(line, /#[0-9a-fA-F]+/)) {
     start = off + RSTART
@@ -1038,8 +957,7 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
     if (after ~ /^[A-Za-z0-9_-]/) continue
 
     prev = substr(before, length(before), 1)
-    lb = substr(low, 1, start - 1)
-    mb = substr(mlow, 1, start - 1)
+    lb = tolower(before)
 
     # URL fragment (page#abc, /path/#abc), owner/repo#123, HTML entity (&#123;),
     # private field access (this.#abc), a second # (##abc).
@@ -1054,19 +972,15 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
     if (lb ~ /url\([ \t]*["']?$/) continue
 
     if (js || frontmatter) where = "js"
-    else if (css || tagopen(mb, instyle, "style")) where = "css"
-    else if (tagopen(mb, inscript, "script")) where = "js"
+    else if (css || inside(lb, instyle, "<style", "</style")) where = "css"
+    else if (inside(lb, inscript, "<script", "</script")) where = "js"
     else where = "markup"
 
-    # Markdown prose: a value inside a code span of this line, `#34d3e8`, is
-    # shown as data, not used as a color. A style attribute is never a code
-    # span: it is looked for in the line as written, backticks or not. A
-    # template literal inside a JSX expression of an MDX page is not a code
-    # span either (span is 2 for that one).
+    # Markdown prose: a value inside an inline code span, `#34d3e8`, is shown
+    # as data, not used as a color. A style attribute is never a code span,
+    # and neither is a template literal inside a JSX expression of an MDX line.
     styleattr = (lb ~ /style[ \t]*=[ \t]*"[^"]*$/ || lb ~ /style[ \t]*=[ \t]*'[^']*$/)
-    span = 0
-    for (q = 1; q <= nls; q++) if (start > ls[q] && start <= le[q]) span = lj[q] ? 2 : 1
-    if (md && where == "markup" && !styleattr && span == 1) continue
+    if (md && where == "markup" && !styleattr && !(mdx && jsxliteral(before)) && incodespan(before, after)) continue
 
     quoted = (prev == "\"" || prev == "'" || prev == "`")
     if (quoted) {
@@ -1129,13 +1043,13 @@ astro && frontmatter && /^---[ \t]*$/ { frontmatter = 0; jsblock = 0; next }
   }
 
   # Carry the block state to the next line.
-  if (mdx) jsxdepth = (infm ? 0 : jsxend)
+  low = tolower($0)
   if (js || frontmatter) {
     jsstate($0, jsblock); jsblock = jsend
   } else {
     wasstyle = (css || instyle)
-    instyle = tagopen(mlow, instyle, "style")
-    inscript = tagopen(mlow, inscript, "script")
+    instyle = inside(low, instyle, "<style", "</style")
+    inscript = inside(low, inscript, "<script", "</script")
     if (css || instyle) csscomment = inside($0, (wasstyle ? csscomment : 0), "/*", "*/")
     else csscomment = 0
     if (inscript) { jsstate($0, jsblock); jsblock = jsend } else jsblock = 0

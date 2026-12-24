@@ -105,30 +105,19 @@ way, and the brand stylesheet check treats a linked copy or lock file so.
 
 In Markdown and MDX, a hex value in a fenced code block or in an inline code
 span (`` `#34D3E8` ``) is data and is not flagged, so a reference page can
-document colors. A hex value in a style attribute, a `<style>` block, an SVG
+document colors. A hex value in a `style` attribute, a style element, an SVG
 or HTML attribute, or bare prose is flagged. In MDX, a value in a template
-literal inside a JSX expression, such as ``color={`#34D3E8`}``, is flagged
-too: that is code the page runs, not a code span. The expression may run over
-several lines, up to the next blank line.
+literal inside a JSX expression of the same line, such as
+``color={`#34D3E8`}``, is flagged too: that is code the page runs, not a code
+span.
 
-The check reads a code span on one line only. A span opens with a run of one
-or more backticks and closes at the next run of exactly that length on the
-same line. A run with no partner on its line is plain text and hides nothing.
-So keep a code span that holds a hex value on one line: a value in a span
-that wraps onto the next line is reported.
-
-Three more things the check does with a span:
-
-- A tag named in a span, such as `` `<style>` ``, is text the page shows. It
-  opens no style or script block.
-- A `style` attribute is looked for in the line as written. A quoted
-  `style="..."` that holds a hex value is flagged, between backticks or not.
-- A backslash before a backtick changes nothing: the backtick still opens or
-  closes a span.
-
-A style or script block opens at a `<style` or `<script` tag and closes at
-its closing tag. The tag name must be whole, so `<StyleSwatch>` opens nothing,
-and a tag closed on its own line with `/>` opens nothing.
+Do not write the opening tag of a style element or of a script element in a
+code span on a docs page, or anywhere else outside a fenced code block. Put
+it in a fenced block, or name the element in words, as this page does. The
+check takes the tag's name for a real tag wherever it stands outside a fenced
+block. It then reads the lines that follow, up to the matching closing tag,
+as a style sheet or as a script. There a hex value in a code span is flagged,
+and a hex value in prose can be missed.
 
 ### Logo and favicon
 
@@ -501,7 +490,7 @@ names the file, the line and the rule broken.
 | Check | Fails when |
 | --- | --- |
 | Stylesheet copy | A copy of `mif-brand.css` differs from the canonical file at the commit its lock file names, or that commit is not on this repository's default branch |
-| Hex colors | A hard-coded hex color appears in a site source file other than `mif-brand.css`, including pages reached through a `src/content/docs` link or a link inside that folder; fenced code and code spans in Markdown are exempt |
+| Hex colors | A hard-coded hex color appears in a site source file other than `mif-brand.css`, including pages reached through a `src/content/docs` link or a link inside that folder; fenced code and inline code spans in Markdown are exempt |
 | Banned words | A term from `brand/banned-words.txt` appears |
 | Decision records | A record sits outside `docs/adr`, or is misnamed |
 | Docs folders | A Diataxis folder, or a tracked link to a folder, has a wrong name, or a Diataxis folder is empty |
