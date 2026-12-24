@@ -21,7 +21,8 @@
       "install_on": "all",
       "consumers": [
         ".github/.github/workflows/reusable-scorecard.yml",
-        "MIF/.github/workflows/deploy.yml"
+        "MIF/.github/workflows/deploy.yml",
+        "modeled-information-format.github.io/.github/workflows/deploy.yml"
       ]
     },
     "catalog": {
@@ -54,7 +55,8 @@
       "consumers": [
         "modeled-information-format.github.io/.github/workflows/deploy.yml",
         "research-harness-template/.github/workflows/docs.yml",
-        "ontologies/.github/workflows/release.yml"
+        "ontologies/.github/workflows/release.yml",
+        "MIF/.github/workflows/notify-org-site.yml"
       ]
     },
     "automerge": {
