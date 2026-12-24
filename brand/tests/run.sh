@@ -10,8 +10,14 @@
 #   <tree>.repository  (optional, beside a tree) the repository the tree is
 #                   checked as, `owner/name`: a stated exception applies to one
 #                   repository only. Without it the repository is unknown.
+#   <tree>.folder   (optional, beside a tree) the folder of the tree the gate
+#                   is run on, when that is not its top. Findings then name
+#                   files relative to that folder.
 #   setup.sh        (optional, inside a tree) run in the copied tree, then
-#                   removed; it makes build-output folders that are not stored
+#                   removed; it makes build-output folders and links that are
+#                   not stored. A file it writes outside the tree (`../`) lands
+#                   in the temporary folder of this run, and stands for a file
+#                   outside the repository.
 #
 # Each tree is copied to a temporary folder and made a git repository there,
 # because the gate reads only git-tracked files. Nothing is fetched: the
@@ -30,6 +36,23 @@
 # Usage: bash brand/tests/run.sh
 
 set -euo pipefail
+
+# The gate is run in a UTF-8 locale when the machine has one, because that is
+# where an awk that reads characters, not bytes, can fail on a line. The
+# runner's own sed, grep and sort read bytes.
+gate_locale=""
+for candidate in "${LC_ALL:-}" "${LC_CTYPE:-}" "${LANG:-}" en_US.UTF-8 C.UTF-8; do
+  case "${candidate}" in
+    *[Uu][Tt][Ff]-8 | *[Uu][Tt][Ff]8)
+      if locale -a 2>/dev/null | grep -Fxiq -- "${candidate}" ||
+        locale -a 2>/dev/null | grep -Fxiq -- "$(printf '%s' "${candidate}" | sed 's/[Uu][Tt][Ff]-8$/utf8/')"; then
+        gate_locale="${candidate}"
+        break
+      fi
+      ;;
+  esac
+done
+export LC_ALL=C
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 gate="${here}/../style-gate.sh"
@@ -85,7 +108,7 @@ run_gate() {
   env -u GITHUB_REPOSITORY -u GITHUB_ACTIONS -u STYLE_GATE_REPOSITORY \
     -u GH_TOKEN -u GITHUB_TOKEN -u GITHUB_API_URL \
     -u STYLE_GATE_CANONICAL_FILE -u STYLE_GATE_CANONICAL_GIT -u STYLE_GATE_CANONICAL_BRANCH \
-    -u STYLE_GATE_BANNED_WORDS "${gate_env[@]}" \
+    -u STYLE_GATE_BANNED_WORDS -u LC_ALL ${gate_locale:+"LC_ALL=${gate_locale}"} "${gate_env[@]}" \
     bash "${gate}" "$@" "${repo}" >"${work}/out" 2>&1 || code=$?
   gate_env=()
 }
@@ -114,7 +137,11 @@ for rule_dir in "${fixtures}"/*/; do
     if [ -f "${rule_dir}${name}.repository" ]; then
       gate_env=("STYLE_GATE_CANONICAL_FILE=${canonical}" "STYLE_GATE_REPOSITORY=$(cat "${rule_dir}${name}.repository")")
     fi
-    run_gate "${repo}" --only "${rule}"
+    target="${repo}"
+    if [ -f "${rule_dir}${name}.folder" ]; then
+      target="${repo}/$(cat "${rule_dir}${name}.folder")"
+    fi
+    run_gate "${target}" --only "${rule}"
 
     case "${name}" in
       pass*)

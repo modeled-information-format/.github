@@ -94,10 +94,19 @@ path. A link that points outside the repository fails the check. The check
 does not read the brand tokens file, SVG and image assets, or build output
 such as a committed `dist/`.
 
+A tracked file that is itself a symbolic link is read only when it leads to a
+tracked file of the same repository. The finding then names the link. A file
+link that leaves the repository, loops, or leads to no tracked file fails the
+check, and the gate does not open it. The banned-word check and the brand
+stylesheet check treat file links the same way.
+
 In Markdown and MDX, a hex value in a fenced code block or in an inline code
 span (`` `#34D3E8` ``) is data and is not flagged, so a reference page can
 document colors. A hex value in a style attribute, a `<style>` block, an SVG
-or HTML attribute, or bare prose is flagged.
+or HTML attribute, or bare prose is flagged. In MDX, a value in a template
+literal inside a JSX expression of the same line, such as
+``color={`#34D3E8`}``, is flagged too: that is code the page runs, not a code
+span.
 
 ### Logo and favicon
 

@@ -24,6 +24,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   types. It is defined in the gate, for that repository and that folder only;
   the repository is known from `GITHUB_REPOSITORY` in CI and from the `origin`
   remote in a local run.
+- **[Style gate]**: a tracked file that is a symbolic link is no longer
+  opened through the link. Its target is worked out from the link text. A
+  link to a tracked file of the same repository is read, and a finding names
+  the link. A link that leaves the repository, loops, or leads to no tracked
+  file fails the check and is never opened. This covers the hex-color,
+  banned-word and brand-css-copy rules.
+- **[Style gate]**: in MDX, a hex value in a template literal inside a JSX
+  expression, such as ``color={`#34D3E8`}``, is flagged. A Markdown inline
+  code span is still data.
+- **[Style gate]**: the gate reads bytes (`LC_ALL=C`), so a multibyte
+  character beside a match, such as the en dash in `(#140–#144)`, no longer
+  stops BSD awk with exit code 2.
+- **[Style gate]**: the gate runs on a subfolder of a repository that tracks
+  a `src/content/docs` link. It exited with code 128.
+- **[Style gate]**: the docs-folders rule checks a linked content folder that
+  lies under `docs/`, such as `docs/site`, as a docs root of its own.
 
 ### Added
 
