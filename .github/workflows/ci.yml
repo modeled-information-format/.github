@@ -13,7 +13,7 @@ jobs:
     name: actionlint
     permissions:
       contents: read
-    uses: modeled-information-format/.github/.github/workflows/reusable-actionlint.yml@16765ca4687425bc7c846e9a4e774511a56c657e
+    uses: modeled-information-format/.github/.github/workflows/reusable-actionlint.yml@954f673c5e7a2ffce2fca896935a5f54ca7c8bd5
 
   # The Dependabot auto-merge job runs on workflow_run with the automerge App
   # key, for any pull request's CI, a fork's included. That is safe only while
