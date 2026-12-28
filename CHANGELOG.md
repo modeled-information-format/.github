@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **[Workflows]**: `reusable-scorecard.yml` can publish to the OpenSSF API again. The
+  API refused the results since the job had an `env` block and a `run` step, and the
+  job stayed green. Both moved to a separate job, and a refusal now fails the job.
+  Callers that set `publish-results: false` see no change in their results.
+
 - **[Style guide]**: the sidebar entry "Specification (mif-spec.dev)" now
   links to `https://mif-spec.dev/introduction/`. `https://mif-spec.dev/` is the
   landing page since the domain moved to the org site.

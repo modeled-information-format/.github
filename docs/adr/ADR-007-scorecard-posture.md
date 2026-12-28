@@ -345,3 +345,13 @@ artifact; and publishes posture to the OpenSSF API by default. All `uses:`
 references are pinned to full 40-character SHAs.
 
 **Action Required:** None.
+
+### 2026-12-28
+
+**Status:** Compliant
+
+**Findings:** The workflow now has two jobs. `prepare` finds the repository's name and
+whether the App key was passed. `analysis` does the rest, because the OpenSSF API refuses
+results from a job with a job-level `env` or a `run` step. A refusal fails the job.
+
+**Action Required:** None.
