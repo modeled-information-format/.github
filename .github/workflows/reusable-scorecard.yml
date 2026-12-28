@@ -80,6 +80,9 @@ jobs:
   analysis:
     name: analysis
     needs: prepare
+    # Also when `prepare` failed: a required check that is skipped counts as passed.
+    # Without its outputs, the App token step is skipped.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       security-events: write   # upload SARIF
@@ -121,7 +124,9 @@ jobs:
           # App token when available (full Branch-Protection read), else GITHUB_TOKEN.
           repo_token: ${{ steps.app-token.outputs.token || github.token }}
 
+      # Also when only the publication was refused.
       - name: Upload Scorecard SARIF
+        if: ${{ !cancelled() && hashFiles('scorecard.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: scorecard.sarif
