@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **[Site]**: the landing page's retrieval card opens the retrieval pages of
+  `mif-rs`, `/mif-rs/retrieval/`. The `mif-retrieval` program is now built
+  and released from `mif-rs`.
+- **[Style guide]**: `mif-retrieval` has no row in the "MIF ecosystem" sidebar
+  group any more, because it has no site of its own.
+
 ### Fixed
 
 - **[Workflows]**: `reusable-scorecard.yml` can publish to the OpenSSF API again. The
