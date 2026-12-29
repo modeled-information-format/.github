@@ -20,6 +20,9 @@ This page is the only place the rules are stated. Other documents link here.
 - "Site" means a documentation website built from a repository.
 - "Checked by" says what enforces a rule: the `style-gate` workflow, another
   workflow, or review. A rule checked by review has no automatic check.
+- "Inherited from" names a repository as it was when the rule was written.
+  `mif-retrieval` has since become part of `mif-rs`, and its site only leads
+  there.
 - Exact brand values are not on this page. Follow the links in section 1.
 
 ## 1. Visual brand
@@ -255,7 +258,6 @@ out its own entry.
 | Ecosystem docs | `https://modeled-information-format.github.io/docs/` |
 | mif-rs | `https://modeled-information-format.github.io/mif-rs/` |
 | mif-release | `https://modeled-information-format.github.io/mif-release/` |
-| mif-retrieval | `https://modeled-information-format.github.io/mif-retrieval/` |
 | mif-docs | `https://modeled-information-format.github.io/mif-docs-plugin/` |
 | Ontology corpus | `https://modeled-information-format.github.io/ontologies/` |
 | Plugin marketplace | `https://modeled-information-format.github.io/claude-code-plugins/` |
@@ -266,9 +268,11 @@ out its own entry.
 
 Labels are sentence case, except a project's own name, which is written as
 the project writes it. Links end with a slash. A site may add an entry of its
-own after these, as `ontologies` does for the ontology registry. A retired
-project has no row: `research-harness-template` is archived and is not
-listed.
+own after these, as `ontologies` does for the ontology registry. A project
+without a site of its own has no row: `research-harness-template` is
+archived, and `mif-retrieval` is now part of `mif-rs`. A site that still
+lists `mif-retrieval` drops the entry at its next change. Until then the old
+address leads to the retrieval pages of `mif-rs`.
 
 When a new site is published, it gains a row here, in the same pull request
 as its card on the org landing page. Every other site gains the entry at its
