@@ -222,7 +222,8 @@ takes a `directory` input (default `.`) and outputs a SARIF artifact
 standard-library Python (no install, no third-party action, no allow-list entry)
 and is **soft-fail**: it reports findings, it does not fail the job (L11-L12). It
 checks that every external (object) plugin source — `github`, `url`, or
-`git-subdir` — is pinned to a 40-character SHA (rule `MR006`, L109-L115); that the
+`git-subdir` — is pinned to a 40-character SHA (rule `MR006`, L109-L115); that no
+entry has a source type that cannot be pinned to a commit (rule `MR010`); that the
 marketplace `name` is not an Anthropic-reserved name (rule `MR003` against the
 `RESERVED` set, L98-L101); and that `marketplace.json` and every `plugin.json`
 carry their required fields (`MR002`/`MR004`/`MR005`/`MR008`/`MR009`). Findings

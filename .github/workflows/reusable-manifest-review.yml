@@ -5,6 +5,8 @@
 # allowed-tools review):
 #   - every EXTERNAL plugin source (github / url / git-subdir) is pinned to a
 #     full 40-char `sha` (defeats rug-pull catalog updates);
+#   - no entry has another source type (npm, archive, command or an unknown one),
+#     because it cannot be pinned to a commit and verified;
 #   - the marketplace `name` is not an Anthropic-reserved name;
 #   - marketplace.json and every plugin.json carry their required fields.
 # Findings normalize on SARIF → code-scanning hub, and seam-attest as a
@@ -113,6 +115,12 @@ jobs:
                                   add("MR006", "error",
                                       "external plugin '%s' source is not pinned to a 40-char sha (got %r)" % (name, sha),
                                       rel(full))
+                          # Any other type cannot be pinned to a commit and verified.
+                          elif src and not isinstance(src, str):
+                              kind = src.get("source") if isinstance(src, dict) else src
+                              add("MR010", "error",
+                                  "plugin '%s' has source type %r, which cannot be verified; "
+                                  "use a ./path, github, url or git-subdir" % (name, kind), rel(full))
                   elif fn == "plugin.json" and ".claude-plugin" in dirpath:
                       try:
                           with open(full, encoding="utf-8") as fh:
