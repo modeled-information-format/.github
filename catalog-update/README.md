@@ -59,6 +59,9 @@ pinned commit. A gate gets this check once the commit of the action that it pins
 
 Both modes also hold to these rules:
 
+- An entry must be a path inside the marketplace, or a `github`, `url` or `git-subdir`
+  source. There is no rule to verify another type, such as `npm`, `archive` or `command`:
+  `mode: verify` fails on it, and `mode: update` names it in a warning and leaves it.
 - An entry must name one repository on github.com. Claude Code reads `repo` for a
   `github` source and `url` for `url` and `git-subdir`
   ([plugin sources](https://code.claude.com/docs/en/plugins/marketplace-reference#plugin-sources)),

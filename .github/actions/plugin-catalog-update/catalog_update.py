@@ -14,7 +14,8 @@ Two modes, one shared verification rule:
   verify  (admission)  For each EXTERNAL entry AT ITS CURRENTLY PINNED ref/sha,
                        check that the tag points to the pinned commit, then
                        verify the same required predicate set, for an artifact
-                       built from that commit, fail-closed. Any
+                       built from that commit, fail-closed. An entry whose
+                       source type cannot be verified fails too. Any
                        failure exits non-zero. This is the rule catalog-admission
                        shares so "what must verify for an external entry" lives
                        in exactly one place.
@@ -80,12 +81,22 @@ def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], check=check, capture_output=True, text=True)
 
 
+def _log(level: str, msg: str) -> None:
+    # Escaped as GitHub asks, so that a name from a catalog cannot break the message.
+    text = msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::{level}::{text}")
+
+
+def log_error(msg: str) -> None:
+    _log("error", msg)
+
+
 def log_warning(msg: str) -> None:
-    print(f"::warning::{msg}")
+    _log("warning", msg)
 
 
 def log_notice(msg: str) -> None:
-    print(f"::notice::{msg}")
+    _log("notice", msg)
 
 
 # --------------------------------------------------------------------------- #
@@ -104,7 +115,7 @@ def external_entries(marketplace: dict, own_repo: str | None = None) -> list[tup
     out = []
     for i, plugin in enumerate(marketplace.get("plugins", [])):
         src = plugin.get("source")
-        if not isinstance(src, dict) or src.get("source") not in EXTERNAL_KINDS:
+        if not isinstance(src, dict) or unverifiable_source(src):
             continue
         if own and "ref" not in src and "sha" not in src and _repo_or_none(src) == own:
             continue
@@ -151,6 +162,43 @@ def _repo_or_none(src: dict) -> str | None:
         return source_repo(src).casefold()
     except ValueError:
         return None
+
+
+def _stays_inside(path: object) -> bool:
+    """Whether this is a relative path without a step up (`..`)."""
+    return (isinstance(path, str) and path != "" and not path.startswith("/")
+            and not re.search(r"[\\:]", path) and ".." not in path.split("/"))
+
+
+def unverifiable_source(src: object, plugin_root: object = None) -> str | None:
+    """Why a source cannot be verified, or None when it is local or external.
+
+    Local is a path inside the marketplace, which its own gates check: `./path`,
+    or a bare directory name when the catalog sets `metadata.pluginRoot`. Every
+    type that is not known here is unverifiable, so a new one has to be added
+    to EXTERNAL_KINDS, with a rule to verify it, before a catalog can use it.
+    """
+    if isinstance(src, str):
+        bare = "/" not in src and _stays_inside(plugin_root)
+        if _stays_inside(src) and (src == "." or src.startswith("./") or bare):
+            return None
+        return f"source {src!r} is not a path inside the marketplace"
+    kind = src.get("source") if isinstance(src, dict) else None
+    if isinstance(kind, str) and kind in EXTERNAL_KINDS:
+        return None
+    return (f"source type {kind!r} cannot be verified; use a ./path in the marketplace, "
+            f"or {', '.join(sorted(EXTERNAL_KINDS))}")
+
+
+def unverifiable_entries(marketplace: dict) -> list[tuple[str, str]]:
+    """(name, reason) for every entry whose source cannot be verified."""
+    root = (marketplace.get("metadata") or {}).get("pluginRoot")
+    found = []
+    for plugin in marketplace.get("plugins", []):
+        reason = unverifiable_source(plugin.get("source"), root)
+        if reason:
+            found.append((plugin.get("name", "?"), reason))
+    return found
 
 
 def _entry_span(raw: str, plugin_name: str) -> tuple[int, int] | None:
@@ -620,6 +668,8 @@ def mode_update(repo: str, marketplace_path: str, predicates: list[tuple[str, st
     with open(marketplace_path, encoding="utf-8") as fh:
         raw = fh.read()
     mp = json.loads(raw)
+    for name, reason in unverifiable_entries(mp):
+        log_warning(f"{name}: {reason} — leaving this entry as it is")
     entries = external_entries(mp, repo)
     if not entries:
         log_notice(f"{repo}: no external plugin entries — nothing to update")
@@ -679,18 +729,20 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
     """Fail-closed verification of every external entry at its pinned ref."""
     with open(marketplace_path, encoding="utf-8") as fh:
         mp = json.load(fh)
-    entries = external_entries(mp, repo)
-    if not entries:
-        log_notice("no external plugin entries to verify")
-        return 0
     failed = 0
+    for name, reason in unverifiable_entries(mp):
+        log_error(f"{name}: {reason} (fail closed)")
+        failed = 1
+    entries = external_entries(mp, repo)
+    if not entries and not failed:
+        log_notice("no external plugin entries to verify")
     for _, plugin in entries:
         name = plugin.get("name", "?")
         src = plugin["source"]
         try:
             src_repo = source_repo(src)
         except ValueError as exc:
-            print(f"::error::{name}: {exc} — cannot verify (fail closed)")
+            log_error(f"{name}: {exc} — cannot verify (fail closed)")
             failed = 1
             continue
         # Verify the release artifact, which is keyed by TAG. Prefer the entry's
@@ -699,8 +751,8 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
         sha = str(src.get("sha", ""))
         tag = str(src.get("ref", "")) or (release_tag_for_sha(src_repo, sha) if sha else "")
         if not tag:
-            print(f"::error::{name}: no release tag found for {src_repo}@{sha or '(unpinned)'} "
-                  f"— cannot verify (fail closed)")
+            log_error(f"{name}: no release tag found for {src_repo}@{sha or '(unpinned)'} "
+                      f"— cannot verify (fail closed)")
             failed = 1
             continue
         # Users install the pinned commit, so the verified release must be the
@@ -708,21 +760,21 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
         # from answering, and also resolves an annotated tag to its commit.
         commit = tag_to_commit_sha(src_repo, f"refs/tags/{tag}")
         if commit is None:
-            print(f"::error::{name}: could not read the commit of tag {tag} in {src_repo} "
-                  f"(pinned sha {sha or '(unpinned)'}) — cannot verify (fail closed)")
+            log_error(f"{name}: could not read the commit of tag {tag} in {src_repo} "
+                      f"(pinned sha {sha or '(unpinned)'}) — cannot verify (fail closed)")
             failed = 1
             continue
         if commit != sha:
-            print(f"::error::{name}: tag {tag} in {src_repo} points to {commit}, "
-                  f"but the entry pins {sha or '(unpinned)'} (fail closed)")
+            log_error(f"{name}: tag {tag} in {src_repo} points to {commit}, "
+                      f"but the entry pins {sha or '(unpinned)'} (fail closed)")
             failed = 1
             continue
         evidence = verify_release(src_repo, tag, sha, predicates)
         if evidence["ok"]:
             log_notice(f"{name}: {src_repo}@{tag} attestations verified")
         else:
-            print(f"::error::{name}: {src_repo}@{tag} failed verification "
-                  f"({evidence.get('reason', 'failed')})")
+            log_error(f"{name}: {src_repo}@{tag} failed verification "
+                      f"({evidence.get('reason', 'failed')})")
             failed = 1
     return failed
 
@@ -739,7 +791,7 @@ def main(argv: list[str]) -> int:
     try:
         predicates = parse_predicates(args.predicates)
     except ValueError as exc:
-        print(f"::error::{exc}")
+        log_error(f"{exc}")
         return 1
     if args.mode == "update":
         # Read from the environment, never argv: a token in a CLI arg can

@@ -317,7 +317,7 @@ class GhStandIn(unittest.TestCase):
 
     TAGGED = "1" * 40
 
-    def run_mode(self, mode, source, built_from=TAGGED, own="own/marketplace"):
+    def run_mode(self, mode, source, built_from=TAGGED, own="own/marketplace", more=()):
         def gh(*args, **_):
             def answer(code, out=""):
                 return SimpleNamespace(returncode=code, stdout=out, stderr="")
@@ -338,7 +338,7 @@ class GhStandIn(unittest.TestCase):
                 return answer(0 if wanted == built_from else 1, "[]")
             return answer(1)
 
-        catalog = json.dumps({"plugins": [{"name": "widgets", "source": source}]}, indent=2)
+        catalog = json.dumps({"plugins": [{"name": "widgets", "source": source}, *more]}, indent=2)
         cwd = os.getcwd()
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "mp.json"), "w", encoding="utf-8") as fh:
@@ -412,6 +412,66 @@ class TwoAddresses(GhStandIn):
                 code, out, _ = self.run_mode(
                     "verify", {"source": "git-subdir", "repo": "acme/widgets", "url": url, **self.PIN})
                 self.assertEqual(code, 0, out)
+
+
+class SourceTypes(GhStandIn):
+    """An entry is local, verified, or refused; none is passed over in silence."""
+
+    UNVERIFIABLE = (
+        {"source": "npm", "package": "widgets"},
+        {"source": "archive", "url": "https://files.example/widgets.zip"},
+        {"source": "command", "command": "widgets path"},
+        {"source": "invented"}, {"source": ["github"]}, {}, None,
+        "widgets", "https://files.example/widgets", "/widgets", "",
+        "..", "./..", "./../widgets", "./plugins/../../widgets", ".\\..\\widgets",
+    )
+
+    def test_a_type_that_cannot_be_verified_is_refused(self):
+        for source in self.UNVERIFIABLE:
+            with self.subTest(source):
+                code, out, _ = self.run_mode("verify", source)
+                self.assertEqual(code, 1, out)
+                self.assertIn("::error::widgets: source", out)
+                self.assertNotIn("no external plugin entries", out)
+
+    def test_update_names_and_leaves_it(self):
+        for source in self.UNVERIFIABLE:
+            with self.subTest(source):
+                code, out, opened = self.run_mode("update", source)
+                self.assertEqual(code, 0, out)
+                self.assertIn("::warning::widgets: source", out)
+                opened.assert_not_called()
+
+    def test_a_local_entry_passes_in_both_modes(self):
+        for mode in ("verify", "update"):
+            for source in ("./plugins/widgets", "./", "."):
+                with self.subTest(mode=mode, source=source):
+                    code, out, _ = self.run_mode(mode, source)
+                    self.assertEqual(code, 0, out)
+                    self.assertNotIn("::warning::", out)
+
+    def test_a_bare_name_is_local_only_under_a_plugin_root(self):
+        self.assertIsNone(cu.unverifiable_source("widgets", "./plugins"))
+        self.assertIsNone(cu.unverifiable_source("widgets", "plugins"))
+        for source, root in (("team/widgets", "./plugins"), ("..", "./plugins"), ("widgets", "../plugins"),
+                             ("widgets", "https://files.example"), ("widgets", "/plugins"), ("widgets", ["plugins"])):
+            with self.subTest(source=source, root=root):
+                self.assertIsNotNone(cu.unverifiable_source(source, root))
+
+    def test_text_from_the_catalog_stays_on_one_line(self):
+        _, out, _ = self.run_mode("verify", "./widgets", more=[
+            {"name": "a\n::notice::b", "source": self.UNVERIFIABLE[0]}])
+        self.assertEqual(len(out.splitlines()), 1, out)
+        self.assertIn("::error::a%0A::notice::b: source type 'npm'", out)
+
+    def test_other_entries_are_still_verified_and_updated(self):
+        good = {"source": "github", "repo": "acme/widgets", "ref": "v1.2.3"}
+        bad = {"name": "bad", "source": self.UNVERIFIABLE[0]}
+        code, out, _ = self.run_mode("verify", {**good, "sha": self.TAGGED}, more=[bad])
+        self.assertEqual(code, 1, out)
+        self.assertIn("::error::bad", out)
+        self.assertIn("widgets: acme/widgets@v1.2.3 attestations verified", out)
+        self.run_mode("update", {**good, "sha": NEW_SHA}, more=[bad])[2].assert_called_once()
 
 
 class SourceCommit(GhStandIn):
