@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `repo` and `url`, when an entry gives both, name the same repository on github.com.
   - An entry for the marketplace's own repository is held to the same rules as any other
     when it names a `ref` or a `sha`. With neither, it is still left alone.
+- **[Catalog update]**: every entry must be a path inside the marketplace, or a `github`,
+  `url` or `git-subdir` source. In `mode: verify` any other source type, such as `npm`,
+  `archive` or `command`, fails. In `mode: update` the action names it in a warning and
+  leaves it as it is.
 
 ### Changed
 

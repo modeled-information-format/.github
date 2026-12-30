@@ -14,7 +14,8 @@ Two modes, one shared verification rule:
   verify  (admission)  For each EXTERNAL entry AT ITS CURRENTLY PINNED ref/sha,
                        check that the tag points to the pinned commit, then
                        verify the same required predicate set, for an artifact
-                       built from that commit, fail-closed. Any
+                       built from that commit, fail-closed. An entry whose
+                       source type cannot be verified fails too. Any
                        failure exits non-zero. This is the rule catalog-admission
                        shares so "what must verify for an external entry" lives
                        in exactly one place.
@@ -104,7 +105,7 @@ def external_entries(marketplace: dict, own_repo: str | None = None) -> list[tup
     out = []
     for i, plugin in enumerate(marketplace.get("plugins", [])):
         src = plugin.get("source")
-        if not isinstance(src, dict) or src.get("source") not in EXTERNAL_KINDS:
+        if not isinstance(src, dict) or unverifiable_source(src):
             continue
         if own and "ref" not in src and "sha" not in src and _repo_or_none(src) == own:
             continue
@@ -151,6 +152,36 @@ def _repo_or_none(src: dict) -> str | None:
         return source_repo(src).casefold()
     except ValueError:
         return None
+
+
+def unverifiable_source(src: object, plugin_root: object = None) -> str | None:
+    """Why a source cannot be verified, or None when it is local or external.
+
+    Local is a path inside the marketplace, which its own gates check: `./path`,
+    or a bare directory name when the catalog sets `metadata.pluginRoot`. Every
+    type that is not known here is unverifiable, so a new one has to be added
+    to EXTERNAL_KINDS, with a rule to verify it, before a catalog can use it.
+    """
+    if isinstance(src, str):
+        if src == "." or src.startswith("./") or (plugin_root and re.fullmatch(r"[A-Za-z0-9._-]+", src)):
+            return None
+        return f"source {src!r} is not a path inside the marketplace"
+    kind = src.get("source") if isinstance(src, dict) else None
+    if isinstance(kind, str) and kind in EXTERNAL_KINDS:
+        return None
+    return (f"source type {kind!r} cannot be verified; use a ./path in the marketplace, "
+            f"or {', '.join(sorted(EXTERNAL_KINDS))}")
+
+
+def unverifiable_entries(marketplace: dict) -> list[tuple[str, str]]:
+    """(name, reason) for every entry whose source cannot be verified."""
+    root = (marketplace.get("metadata") or {}).get("pluginRoot")
+    found = []
+    for plugin in marketplace.get("plugins", []):
+        reason = unverifiable_source(plugin.get("source"), root)
+        if reason:
+            found.append((plugin.get("name", "?"), reason))
+    return found
 
 
 def _entry_span(raw: str, plugin_name: str) -> tuple[int, int] | None:
@@ -620,6 +651,8 @@ def mode_update(repo: str, marketplace_path: str, predicates: list[tuple[str, st
     with open(marketplace_path, encoding="utf-8") as fh:
         raw = fh.read()
     mp = json.loads(raw)
+    for name, reason in unverifiable_entries(mp):
+        log_warning(f"{name}: {reason} — leaving this entry as it is")
     entries = external_entries(mp, repo)
     if not entries:
         log_notice(f"{repo}: no external plugin entries — nothing to update")
@@ -679,11 +712,13 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
     """Fail-closed verification of every external entry at its pinned ref."""
     with open(marketplace_path, encoding="utf-8") as fh:
         mp = json.load(fh)
-    entries = external_entries(mp, repo)
-    if not entries:
-        log_notice("no external plugin entries to verify")
-        return 0
     failed = 0
+    for name, reason in unverifiable_entries(mp):
+        print(f"::error::{name}: {reason} (fail closed)")
+        failed = 1
+    entries = external_entries(mp, repo)
+    if not entries and not failed:
+        log_notice("no external plugin entries to verify")
     for _, plugin in entries:
         name = plugin.get("name", "?")
         src = plugin["source"]

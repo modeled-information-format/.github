@@ -6,6 +6,9 @@
 #                   currently pinned ref, whose tag must point to the pinned
 #                   sha (the rule catalog-admission shares).
 #
+# A source type that cannot be verified (such as npm, archive or command) fails in
+# verify mode, and is named and left alone in update mode.
+#
 # In both modes the artifact must be built from the pinned commit, and `repo` and
 # `url` must name the same github.com repository when an entry gives both.
 #
