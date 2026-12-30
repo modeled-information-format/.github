@@ -6,6 +6,9 @@
 #                   currently pinned ref, whose tag must point to the pinned
 #                   sha (the rule catalog-admission shares).
 #
+# In both modes the artifact must be built from the pinned commit, and `repo` and
+# `url` must name the same github.com repository when an entry gives both.
+#
 # Releases only, never branch HEAD. A bump points at an attested release or it
 # does not happen. The engine (catalog_update.py) is stdlib-only and shells to
 # `gh`; auth is the token passed in `github-token` (an App installation token in

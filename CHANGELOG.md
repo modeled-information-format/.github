@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now it verified the release of the tag and did not compare the two. An entry whose tag
   points elsewhere, or cannot be read, fails. A marketplace gets the check when it moves
   its pin of the action.
+- **[Catalog update]**: the action now also requires the following, in both modes. A
+  marketplace gets this with the same move of its pin.
+  - The verified release artifact was built from the pinned commit, as its attestation
+    records it.
+  - `repo` and `url`, when an entry gives both, name the same repository on github.com.
+  - An entry for the marketplace's own repository is held to the same rules as any other
+    when it names a `ref` or a `sha`. With neither, it is still left alone.
 
 ### Changed
 
