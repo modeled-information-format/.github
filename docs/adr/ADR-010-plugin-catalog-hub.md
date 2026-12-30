@@ -210,9 +210,9 @@ required predicate verifies, re-pins `source.sha` + `source.ref` with a surgical
 text edit, and opens an auto-merge PR (`deps/external-plugin/<name>`) carrying the
 attestation evidence (`catalog-update/README.md` L36-L50). The default required
 predicate is SLSA build provenance (`https://slsa.dev/provenance/v1`); more can be
-required via `predicate-types` (README L53-L58). The hub proposes; it does not
+required via `predicate-types` (README, section "Required predicates"). The hub proposes; it does not
 merge. The merge control is the **target repo's** fail-closed `catalog-admission`
-gate, which re-verifies on the PR (README L49-L51).
+gate, which re-verifies on the PR (README, section "What it does, per external entry").
 
 **Reusable manifest review (`.github/workflows/reusable-manifest-review.yml`).** A
 `workflow_call` reusable that reviews the marketplace catalog and each plugin

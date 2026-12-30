@@ -12,6 +12,7 @@ Two modes, one shared verification rule:
                        attestation evidence.
 
   verify  (admission)  For each EXTERNAL entry AT ITS CURRENTLY PINNED ref/sha,
+                       check that the tag points to the pinned commit, then
                        verify the same required predicate set fail-closed. Any
                        failure exits non-zero. This is the rule catalog-admission
                        shares so "what must verify for an external entry" lives
@@ -287,7 +288,7 @@ def release_tag_for_sha(repo: str, sha: str) -> str | None:
     """
     proc = gh("api", "--paginate", f"repos/{repo}/releases", "--jq", ".[].tag_name", check=False)
     for tag in proc.stdout.split():
-        if tag_to_commit_sha(repo, tag) == sha:
+        if tag_to_commit_sha(repo, f"refs/tags/{tag}") == sha:
             return tag
     return None
 
@@ -664,6 +665,20 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
         if not tag:
             print(f"::error::{name}: no release tag found for {src_repo}@{sha or '(unpinned)'} "
                   f"— cannot verify (fail closed)")
+            failed = 1
+            continue
+        # Users install the pinned commit, so the verified release must be the
+        # release OF that commit. `refs/tags/` keeps a branch with the same name
+        # from answering, and also resolves an annotated tag to its commit.
+        commit = tag_to_commit_sha(src_repo, f"refs/tags/{tag}")
+        if commit is None:
+            print(f"::error::{name}: could not read the commit of tag {tag} in {src_repo} "
+                  f"(pinned sha {sha or '(unpinned)'}) — cannot verify (fail closed)")
+            failed = 1
+            continue
+        if commit != sha:
+            print(f"::error::{name}: tag {tag} in {src_repo} points to {commit}, "
+                  f"but the entry pins {sha or '(unpinned)'} (fail closed)")
             failed = 1
             continue
         evidence = verify_release(src_repo, tag, predicates)

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Unit tests for the pure (IO-free) parts of the catalog-updater engine."""
 
+import io
 import json
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -226,6 +228,85 @@ class ModeUpdateFiles(unittest.TestCase):
 
     def test_codex_catalog_missing_the_plugin_opens_nothing(self):
         self.run_update('{"plugins": []}').assert_not_called()
+
+
+class ModeVerifyPin(unittest.TestCase):
+    """The release that is verified must be the one that the pinned commit belongs to."""
+
+    PIN = "1" * 40  # what FIXTURE pins, with ref v1.2.3
+
+    def run_verify(self, commits, catalog=FIXTURE, releases=("v1.2.3",)):
+        """Admission with a stand-in for `gh`. `commits` maps what is asked for to
+        the commit that GitHub answers; anything else is not found."""
+        def gh(*args, **_):
+            if "--paginate" in args:
+                return SimpleNamespace(returncode=0, stdout="\n".join(releases), stderr="")
+            name = args[1].removeprefix("repos/acme/widgets/commits/")
+            if name in commits:
+                return SimpleNamespace(returncode=0, stdout=commits[name] + "\n", stderr="")
+            return SimpleNamespace(returncode=1, stdout='{"message":"No commit found"}', stderr="")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "marketplace.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(catalog)
+            with patch.object(cu, "gh", side_effect=gh), \
+                 patch.object(cu, "verify_release", return_value={"ok": True, "checks": []}) as verified, \
+                 redirect_stdout(io.StringIO()) as out:
+                code = cu.mode_verify("own/marketplace", path, [("p", None)])
+        return code, out.getvalue(), verified
+
+    def test_tag_of_the_pinned_commit_passes(self):
+        code, _, verified = self.run_verify({"refs/tags/v1.2.3": self.PIN})
+        self.assertEqual(code, 0)
+        verified.assert_called_once_with("acme/widgets", "v1.2.3", [("p", None)])
+
+    def test_tag_of_another_commit_fails_and_names_both(self):
+        code, out, verified = self.run_verify({"refs/tags/v1.2.3": NEW_SHA})
+        self.assertEqual(code, 1)
+        self.assertIn("::error::acme-widgets", out)
+        self.assertIn(self.PIN, out)
+        self.assertIn(NEW_SHA, out)
+        verified.assert_not_called()
+
+    def test_unreadable_tag_fails(self):
+        code, out, verified = self.run_verify({})
+        self.assertEqual(code, 1)
+        self.assertIn("v1.2.3", out)
+        verified.assert_not_called()
+
+    def test_branch_with_the_name_of_the_tag_does_not_count(self):
+        # `commits/<name>` also finds branches; only `refs/tags/` names a tag.
+        code, _, _ = self.run_verify({"v1.2.3": self.PIN})
+        self.assertEqual(code, 1)
+
+    def test_entry_without_a_pin_fails(self):
+        catalog = FIXTURE.replace(self.PIN, "")
+        code, out, _ = self.run_verify({"refs/tags/v1.2.3": NEW_SHA}, catalog)
+        self.assertEqual(code, 1)
+        self.assertIn("(unpinned)", out)
+
+    def test_entry_without_a_ref_is_verified_by_the_tag_of_its_commit(self):
+        catalog = FIXTURE.replace('        "ref": "v1.2.3",\n', "")
+        commits = {"refs/tags/v2.0.0": NEW_SHA, "refs/tags/v1.2.3": self.PIN}
+        code, _, verified = self.run_verify(commits, catalog, ("v2.0.0", "v1.2.3"))
+        self.assertEqual(code, 0)
+        self.assertEqual(verified.call_args.args[1], "v1.2.3")
+
+    def test_entry_without_a_ref_ignores_a_branch_named_like_another_release(self):
+        catalog = FIXTURE.replace('        "ref": "v1.2.3",\n', "")
+        commits = {"v2.0.0": self.PIN, "refs/tags/v2.0.0": NEW_SHA, "refs/tags/v1.2.3": self.PIN}
+        code, _, verified = self.run_verify(commits, catalog, ("v2.0.0", "v1.2.3"))
+        self.assertEqual(code, 0)
+        self.assertEqual(verified.call_args.args[1], "v1.2.3")
+
+    def test_annotated_tag_passes(self):
+        # What GitHub answers for an annotated tag: the ref endpoint gives the id of
+        # the tag object, `commits/tags/<tag>` finds nothing, and only
+        # `commits/refs/tags/<tag>` gives the commit.
+        answers = {"repos/acme/widgets/git/ref/tags/v1.2.3": "3" * 40, "refs/tags/v1.2.3": self.PIN}
+        code, _, _ = self.run_verify(answers)
+        self.assertEqual(code, 0)
 
 
 class BranchSlug(unittest.TestCase):
