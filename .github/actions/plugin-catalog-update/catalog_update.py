@@ -82,8 +82,7 @@ def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
 
 
 def _log(level: str, msg: str) -> None:
-    # Escaped as GitHub asks, so that text from a catalog stays on its line and
-    # cannot start a workflow command of its own.
+    # Escaped as GitHub asks, so that a name from a catalog cannot break the message.
     text = msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     print(f"::{level}::{text}")
 
@@ -753,7 +752,7 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
         tag = str(src.get("ref", "")) or (release_tag_for_sha(src_repo, sha) if sha else "")
         if not tag:
             log_error(f"{name}: no release tag found for {src_repo}@{sha or '(unpinned)'} "
-                  f"— cannot verify (fail closed)")
+                      f"— cannot verify (fail closed)")
             failed = 1
             continue
         # Users install the pinned commit, so the verified release must be the
@@ -762,12 +761,12 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
         commit = tag_to_commit_sha(src_repo, f"refs/tags/{tag}")
         if commit is None:
             log_error(f"{name}: could not read the commit of tag {tag} in {src_repo} "
-                  f"(pinned sha {sha or '(unpinned)'}) — cannot verify (fail closed)")
+                      f"(pinned sha {sha or '(unpinned)'}) — cannot verify (fail closed)")
             failed = 1
             continue
         if commit != sha:
             log_error(f"{name}: tag {tag} in {src_repo} points to {commit}, "
-                  f"but the entry pins {sha or '(unpinned)'} (fail closed)")
+                      f"but the entry pins {sha or '(unpinned)'} (fail closed)")
             failed = 1
             continue
         evidence = verify_release(src_repo, tag, sha, predicates)
@@ -775,7 +774,7 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
             log_notice(f"{name}: {src_repo}@{tag} attestations verified")
         else:
             log_error(f"{name}: {src_repo}@{tag} failed verification "
-                  f"({evidence.get('reason', 'failed')})")
+                      f"({evidence.get('reason', 'failed')})")
             failed = 1
     return failed
 
