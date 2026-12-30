@@ -3,7 +3,8 @@
 # `mode: update`  — verify-first re-pin of every external plugin entry to its
 #                   latest attested release, opening zero-touch auto-merge PRs.
 # `mode: verify`  — fail-closed verification of every external entry at its
-#                   currently pinned ref (the rule catalog-admission shares).
+#                   currently pinned ref, whose tag must point to the pinned
+#                   sha (the rule catalog-admission shares).
 #
 # Releases only, never branch HEAD. A bump points at an attested release or it
 # does not happen. The engine (catalog_update.py) is stdlib-only and shells to

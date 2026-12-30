@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **[Catalog update]**: the `plugin-catalog-update` action in `mode: verify` now checks
+  that the tag an external entry names points to the commit that the entry pins. Until
+  now it verified the release of the tag and did not compare the two. An entry whose tag
+  points elsewhere, or cannot be read, fails. A marketplace gets the check when it moves
+  its pin of the action.
+
 ### Changed
 
 - **[Site]**: the landing page's retrieval card opens the retrieval pages of

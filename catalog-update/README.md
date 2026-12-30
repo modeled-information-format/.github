@@ -51,6 +51,8 @@ Opt out by uninstalling the App, or by adding the `owner/repo` to
 
 The target repo's fail-closed `catalog-admission` gate re-verifies on the PR and
 is the merge control; the PR auto-merges once it and the required gates are green.
+The gate first checks that the entry's `ref` is a tag that points to its pinned
+`sha`, so the release it verifies is the one that users install.
 
 ## Required predicates
 
