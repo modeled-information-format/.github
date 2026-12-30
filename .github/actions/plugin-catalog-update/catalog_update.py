@@ -81,12 +81,23 @@ def git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], check=check, capture_output=True, text=True)
 
 
+def _log(level: str, msg: str) -> None:
+    # Escaped as GitHub asks, so that text from a catalog stays on its line and
+    # cannot start a workflow command of its own.
+    text = msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::{level}::{text}")
+
+
+def log_error(msg: str) -> None:
+    _log("error", msg)
+
+
 def log_warning(msg: str) -> None:
-    print(f"::warning::{msg}")
+    _log("warning", msg)
 
 
 def log_notice(msg: str) -> None:
-    print(f"::notice::{msg}")
+    _log("notice", msg)
 
 
 # --------------------------------------------------------------------------- #
@@ -154,6 +165,12 @@ def _repo_or_none(src: dict) -> str | None:
         return None
 
 
+def _stays_inside(path: object) -> bool:
+    """Whether this is a relative path without a step up (`..`)."""
+    return (isinstance(path, str) and path != "" and not path.startswith("/")
+            and not re.search(r"[\\:]", path) and ".." not in path.split("/"))
+
+
 def unverifiable_source(src: object, plugin_root: object = None) -> str | None:
     """Why a source cannot be verified, or None when it is local or external.
 
@@ -163,7 +180,8 @@ def unverifiable_source(src: object, plugin_root: object = None) -> str | None:
     to EXTERNAL_KINDS, with a rule to verify it, before a catalog can use it.
     """
     if isinstance(src, str):
-        if src == "." or src.startswith("./") or (plugin_root and re.fullmatch(r"[A-Za-z0-9._-]+", src)):
+        bare = "/" not in src and _stays_inside(plugin_root)
+        if _stays_inside(src) and (src == "." or src.startswith("./") or bare):
             return None
         return f"source {src!r} is not a path inside the marketplace"
     kind = src.get("source") if isinstance(src, dict) else None
@@ -714,7 +732,7 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
         mp = json.load(fh)
     failed = 0
     for name, reason in unverifiable_entries(mp):
-        print(f"::error::{name}: {reason} (fail closed)")
+        log_error(f"{name}: {reason} (fail closed)")
         failed = 1
     entries = external_entries(mp, repo)
     if not entries and not failed:
@@ -725,7 +743,7 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
         try:
             src_repo = source_repo(src)
         except ValueError as exc:
-            print(f"::error::{name}: {exc} — cannot verify (fail closed)")
+            log_error(f"{name}: {exc} — cannot verify (fail closed)")
             failed = 1
             continue
         # Verify the release artifact, which is keyed by TAG. Prefer the entry's
@@ -734,7 +752,7 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
         sha = str(src.get("sha", ""))
         tag = str(src.get("ref", "")) or (release_tag_for_sha(src_repo, sha) if sha else "")
         if not tag:
-            print(f"::error::{name}: no release tag found for {src_repo}@{sha or '(unpinned)'} "
+            log_error(f"{name}: no release tag found for {src_repo}@{sha or '(unpinned)'} "
                   f"— cannot verify (fail closed)")
             failed = 1
             continue
@@ -743,12 +761,12 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
         # from answering, and also resolves an annotated tag to its commit.
         commit = tag_to_commit_sha(src_repo, f"refs/tags/{tag}")
         if commit is None:
-            print(f"::error::{name}: could not read the commit of tag {tag} in {src_repo} "
+            log_error(f"{name}: could not read the commit of tag {tag} in {src_repo} "
                   f"(pinned sha {sha or '(unpinned)'}) — cannot verify (fail closed)")
             failed = 1
             continue
         if commit != sha:
-            print(f"::error::{name}: tag {tag} in {src_repo} points to {commit}, "
+            log_error(f"{name}: tag {tag} in {src_repo} points to {commit}, "
                   f"but the entry pins {sha or '(unpinned)'} (fail closed)")
             failed = 1
             continue
@@ -756,7 +774,7 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
         if evidence["ok"]:
             log_notice(f"{name}: {src_repo}@{tag} attestations verified")
         else:
-            print(f"::error::{name}: {src_repo}@{tag} failed verification "
+            log_error(f"{name}: {src_repo}@{tag} failed verification "
                   f"({evidence.get('reason', 'failed')})")
             failed = 1
     return failed
@@ -774,7 +792,7 @@ def main(argv: list[str]) -> int:
     try:
         predicates = parse_predicates(args.predicates)
     except ValueError as exc:
-        print(f"::error::{exc}")
+        log_error(f"{exc}")
         return 1
     if args.mode == "update":
         # Read from the environment, never argv: a token in a CLI arg can

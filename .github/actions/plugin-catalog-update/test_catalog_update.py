@@ -422,7 +422,8 @@ class SourceTypes(GhStandIn):
         {"source": "archive", "url": "https://files.example/widgets.zip"},
         {"source": "command", "command": "widgets path"},
         {"source": "invented"}, {"source": ["github"]}, {}, None,
-        "widgets", "https://files.example/widgets", "/widgets",
+        "widgets", "https://files.example/widgets", "/widgets", "",
+        "..", "./..", "./../widgets", "./plugins/../../widgets", ".\\..\\widgets",
     )
 
     def test_a_type_that_cannot_be_verified_is_refused(self):
@@ -451,7 +452,17 @@ class SourceTypes(GhStandIn):
 
     def test_a_bare_name_is_local_only_under_a_plugin_root(self):
         self.assertIsNone(cu.unverifiable_source("widgets", "./plugins"))
-        self.assertIsNotNone(cu.unverifiable_source("team/widgets", "./plugins"))
+        self.assertIsNone(cu.unverifiable_source("widgets", "plugins"))
+        for source, root in (("team/widgets", "./plugins"), ("..", "./plugins"), ("widgets", "../plugins"),
+                             ("widgets", "https://files.example"), ("widgets", "/plugins"), ("widgets", ["plugins"])):
+            with self.subTest(source=source, root=root):
+                self.assertIsNotNone(cu.unverifiable_source(source, root))
+
+    def test_text_from_the_catalog_stays_on_one_line(self):
+        _, out, _ = self.run_mode("verify", "./widgets", more=[
+            {"name": "a\n::notice::b", "source": self.UNVERIFIABLE[0]}])
+        self.assertEqual(len(out.splitlines()), 1, out)
+        self.assertIn("::error::a%0A::notice::b: source type 'npm'", out)
 
     def test_other_entries_are_still_verified_and_updated(self):
         good = {"source": "github", "repo": "acme/widgets", "ref": "v1.2.3"}
