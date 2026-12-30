@@ -12,6 +12,16 @@ from unittest.mock import patch
 
 import catalog_update as cu
 
+
+def setUpModule():
+    """Keep Git in the scratch folders: a Git hook sets GIT_DIR and GIT_INDEX_FILE,
+    which win over `git -C` and would point the tests at the developer's repository."""
+    kept = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    environment = patch.dict(os.environ, kept, clear=True)
+    environment.start()
+    unittest.addModuleCleanup(environment.stop)
+
+
 # A fixture catalog: one local entry (must be untouched) + one external entry.
 FIXTURE = """\
 {

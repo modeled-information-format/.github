@@ -65,8 +65,7 @@ Both modes also hold to these rules:
 - A marketplace with a Git submodule can have no entry that is served from its own files:
   a local path, or its own repository without a `ref` and `sha`. Files of a submodule come
   from another repository and are not verified. `mode: verify` fails on such an entry. It
-  reads the submodules from the Git checkout, and also fails without one. An external
-  entry is not affected.
+  reads the submodules from the Git checkout, and also fails without one.
 - An entry must name one repository on github.com. Claude Code reads `repo` for a
   `github` source and `url` for `url` and `git-subdir`
   ([plugin sources](https://code.claude.com/docs/en/plugins/marketplace-reference#plugin-sources)),
