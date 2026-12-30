@@ -12,6 +12,16 @@ from unittest.mock import patch
 
 import catalog_update as cu
 
+
+def setUpModule():
+    """Keep Git in the scratch folders: a Git hook sets GIT_DIR and GIT_INDEX_FILE,
+    which win over `git -C` and would point the tests at the developer's repository."""
+    kept = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    environment = patch.dict(os.environ, kept, clear=True)
+    environment.start()
+    unittest.addModuleCleanup(environment.stop)
+
+
 # A fixture catalog: one local entry (must be untouched) + one external entry.
 FIXTURE = """\
 {
@@ -250,6 +260,7 @@ class ModeVerifyPin(unittest.TestCase):
             path = os.path.join(tmp, "marketplace.json")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(catalog)
+            cu.git("init", "--quiet", tmp)
             with patch.object(cu, "gh", side_effect=gh), \
                  patch.object(cu, "verify_release", return_value={"ok": True, "checks": []}) as verified, \
                  redirect_stdout(io.StringIO()) as out:
@@ -343,6 +354,7 @@ class GhStandIn(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "mp.json"), "w", encoding="utf-8") as fh:
                 fh.write(catalog)
+            cu.git("init", "--quiet", tmp)
             os.chdir(tmp)
             try:
                 with patch.object(cu, "gh", side_effect=gh), patch.object(cu, "open_pr") as opened, \
@@ -472,6 +484,57 @@ class SourceTypes(GhStandIn):
         self.assertIn("::error::bad", out)
         self.assertIn("widgets: acme/widgets@v1.2.3 attestations verified", out)
         self.run_mode("update", {**good, "sha": NEW_SHA}, more=[bad])[2].assert_called_once()
+
+
+class Submodules(unittest.TestCase):
+    """An entry from the marketplace's own files brings in no other repository."""
+
+    LOCAL = "./plugins/widgets"
+    OWN = {"source": "git-subdir", "url": "own/marketplace", "path": "plugins/widgets"}
+
+    def verify(self, source, submodule=None, checked_out=False, index=True, metadata=None, subdir=""):
+        """Admission of one entry in a scratch marketplace."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, subdir)
+            for folder in (".claude-plugin", "plugins/widgets"):
+                os.makedirs(os.path.join(root, folder))
+            catalog = os.path.join(root, ".claude-plugin", "marketplace.json")
+            with open(catalog, "w", encoding="utf-8") as fh:
+                json.dump({"metadata": metadata or {}, "plugins": [{"name": "widgets", "source": source}]}, fh)
+            if index:
+                cu.git("init", "--quiet", tmp)
+                cu.git("-C", tmp, "add", "-A")
+            if submodule:
+                cu.git("-C", tmp, "update-index", "--add", "--cacheinfo", f"160000,{'5' * 40},{submodule}")
+                if checked_out:
+                    cu.git("init", "--quiet", os.path.join(tmp, submodule))
+            with redirect_stdout(io.StringIO()) as out:
+                code = cu.main(["--mode", "verify", "--repo", "own/marketplace", "--marketplace", catalog])
+        return code, out.getvalue()
+
+    def test_refused_when_the_marketplace_has_a_submodule(self):
+        for source in (self.LOCAL, "./", self.OWN, {"source": "github", "repo": "own/marketplace"}):
+            for submodule in ("plugins/widgets", "plugins/Widgets", "elsewhere", "caf\u00e9\r"):
+                for checked_out in (False, True):
+                    with self.subTest(source=source, submodule=submodule, checked_out=checked_out):
+                        code, out = self.verify(source, submodule, checked_out)
+                        self.assertEqual(code, 1, out)
+                        self.assertIn("::error::widgets: the marketplace has the submodule", out)
+
+    def test_bare_name_and_a_marketplace_in_a_subdirectory_are_refused_too(self):
+        self.assertEqual(self.verify("widgets", "elsewhere", metadata={"pluginRoot": "./plugins"})[0], 1)
+        self.assertEqual(self.verify(self.LOCAL, "elsewhere", subdir="market")[0], 1)
+
+    def test_passes_without_a_submodule(self):
+        for source in (self.LOCAL, "./", self.OWN):
+            with self.subTest(source):
+                code, out = self.verify(source)
+                self.assertEqual(code, 0, out)
+
+    def test_refused_outside_a_git_checkout(self):
+        code, out = self.verify(self.LOCAL, index=False)
+        self.assertEqual(code, 1, out)
+        self.assertIn("not a readable Git checkout", out)
 
 
 class SourceCommit(GhStandIn):

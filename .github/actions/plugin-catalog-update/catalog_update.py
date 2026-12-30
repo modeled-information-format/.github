@@ -15,7 +15,8 @@ Two modes, one shared verification rule:
                        check that the tag points to the pinned commit, then
                        verify the same required predicate set, for an artifact
                        built from that commit, fail-closed. An entry whose
-                       source type cannot be verified fails too. Any
+                       source type cannot be verified fails too, and so does a
+                       local one when the marketplace has a Git submodule. Any
                        failure exits non-zero. This is the rule catalog-admission
                        shares so "what must verify for an external entry" lives
                        in exactly one place.
@@ -199,6 +200,44 @@ def unverifiable_entries(marketplace: dict) -> list[tuple[str, str]]:
         if reason:
             found.append((plugin.get("name", "?"), reason))
     return found
+
+
+def submodules(marketplace_path: str) -> list[str] | None:
+    """Submodules of the marketplace's repository, or None when they are unknown.
+
+    Read from Git's index, which lists a submodule also when it is not checked out.
+    """
+    root = os.path.dirname(os.path.abspath(marketplace_path))
+    if os.path.basename(root) == ".claude-plugin":
+        root = os.path.dirname(root)
+    # Quoted paths are plain ASCII on one line, whatever the file names hold.
+    listing = git("-C", root, "-c", "core.quotePath=true", "ls-files", "--stage", ":/", check=False)
+    if listing.returncode != 0:
+        return None
+    return [line.split("\t", 1)[1] for line in listing.stdout.splitlines() if line.startswith("160000 ")]
+
+
+def submodule_entries(marketplace: dict, marketplace_path: str, own_repo: str) -> list[tuple[str, str]]:
+    """(name, reason) for every entry served from the marketplace's own files, when
+    its repository has a submodule.
+
+    Claude Code fetches the submodules that such a plugin is in, contains, or links
+    to, so users can get a commit of another repository that nothing here verifies.
+    Which ones it fetches also depends on symbolic links, on the user's file system
+    and on the plugin's configuration, so one submodule anywhere is enough to refuse.
+    """
+    root = (marketplace.get("metadata") or {}).get("pluginRoot")
+    verified = [index for index, _ in external_entries(marketplace, own_repo)]
+    served = [plugin.get("name", "?") for index, plugin in enumerate(marketplace.get("plugins", []))
+              if index not in verified and not unverifiable_source(plugin.get("source"), root)]
+    if not served:
+        return []
+    found = submodules(marketplace_path)
+    if found == []:
+        return []
+    reason = ("the marketplace is not a readable Git checkout, so its submodules are unknown" if found is None
+              else f"the marketplace has the submodule {found[0]}, whose files cannot be verified")
+    return [(name, reason) for name in served]
 
 
 def _entry_span(raw: str, plugin_name: str) -> tuple[int, int] | None:
@@ -730,7 +769,7 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
     with open(marketplace_path, encoding="utf-8") as fh:
         mp = json.load(fh)
     failed = 0
-    for name, reason in unverifiable_entries(mp):
+    for name, reason in unverifiable_entries(mp) + submodule_entries(mp, marketplace_path, repo):
         log_error(f"{name}: {reason} (fail closed)")
         failed = 1
     entries = external_entries(mp, repo)

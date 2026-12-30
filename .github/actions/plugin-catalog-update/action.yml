@@ -7,7 +7,8 @@
 #                   sha (the rule catalog-admission shares).
 #
 # A source type that cannot be verified (such as npm, archive or command) fails in
-# verify mode, and is named and left alone in update mode.
+# verify mode, and is named and left alone in update mode. Verify mode also fails on a
+# local entry when the marketplace has a Git submodule, so it needs a Git checkout.
 #
 # In both modes the artifact must be built from the pinned commit, and `repo` and
 # `url` must name the same github.com repository when an entry gives both.

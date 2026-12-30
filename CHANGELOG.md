@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `url` or `git-subdir` source. In `mode: verify` any other source type, such as `npm`,
   `archive` or `command`, fails. In `mode: update` the action names it in a warning and
   leaves it as it is.
+- **[Catalog update]**: in `mode: verify`, a marketplace that has local entries must not
+  have a Git submodule. The action needs a Git checkout for this.
+- **[Workflows]**: `reusable-manifest-review.yml` reports an entry whose source type
+  cannot be verified, such as `npm`, `archive` or `command`, as `MR010`. It still only
+  reports.
 
 ### Changed
 

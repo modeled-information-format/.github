@@ -340,8 +340,8 @@ re-exposed for the seam.
 
 ### `${CLAUDE_PLUGIN_ROOT}/workflows/reusable-manifest-review.yml` — manifest integrity
 Reviews the marketplace catalog and each plugin manifest for structural invariants
-(external sources SHA-pinned, name not Anthropic-reserved, required fields present) →
-SARIF. Pure stdlib Python; soft-fail.
+(external sources SHA-pinned and of a type that can be verified, name not
+Anthropic-reserved, required fields present) → SARIF. Pure stdlib Python; soft-fail.
 
 - **Inputs:** `directory` (default `.`).
 - **Outputs:** `sarif-artifact` = `manifest-sarif`; `sarif-filename` = `manifest-review.sarif`.
