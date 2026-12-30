@@ -36,9 +36,10 @@ Opt out by uninstalling the App, or by adding the `owner/repo` to
 
 1. Resolve the source repo's **latest release** (`releases/latest`); skip entries
    with no release.
-2. Dereference the tag to a **commit sha** (`commits/<tag>` — handles annotated
-   tags); skip if unchanged.
-3. **Verify the release's attestations fail-closed** (`gh attestation verify`).
+2. Dereference the tag to a **commit sha** (`commits/refs/tags/<tag>` — handles
+   annotated tags); skip if unchanged.
+3. **Verify the release's attestations fail-closed** (`gh attestation verify`), with
+   `--source-digest` so that the artifact must be built from that commit.
    Only a release whose **every** required predicate verifies advances; a release
    that fails is skipped and logged, never re-pinned.
 4. **Re-pin** `source.sha` + `source.ref` (surgical text edit — formatting
@@ -53,8 +54,19 @@ The target repo's fail-closed `catalog-admission` gate re-verifies on the PR and
 is the merge control; the PR auto-merges once it and the required gates are green.
 In `mode: verify` the action first checks that the entry's `ref` is a tag that points
 to its pinned `sha`; without a `ref` it finds the release by the `sha`. Then it
-verifies the attestations of that release. A gate gets this check once the commit of
-the action that it pins has it.
+verifies that an artifact of that release has the attestations and was built from the
+pinned commit. A gate gets this check once the commit of the action that it pins has it.
+
+Both modes also hold to these rules:
+
+- An entry must name one repository on github.com. Claude Code reads `repo` for a
+  `github` source and `url` for `url` and `git-subdir`
+  ([plugin sources](https://code.claude.com/docs/en/plugins/marketplace-reference#plugin-sources)),
+  so an entry that gives both must name the same repository in each.
+- An entry for the marketplace's own repository is left alone only when it has neither
+  `ref` nor `sha`, because it then always resolves to the current contents.
+- Attest a release from its tag. A workflow started from a branch records the commit of
+  that branch, and the release is refused if that is not the commit of the tag.
 
 ## Required predicates
 

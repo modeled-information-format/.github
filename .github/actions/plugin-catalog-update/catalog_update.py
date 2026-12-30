@@ -5,15 +5,16 @@ Two modes, one shared verification rule:
 
   update  (hub)        For each EXTERNAL plugin entry in a marketplace.json:
                        resolve the source repo's LATEST RELEASE, dereference its
-                       tag to a commit sha, verify that release's attestations
-                       fail-closed, and — only if every required predicate
+                       tag to a commit sha, verify fail-closed that release's
+                       attestations and that they name that commit, and — only if every required predicate
                        verifies — re-pin source.sha/source.ref and open a
                        zero-touch auto-merge PR whose body carries the full
                        attestation evidence.
 
   verify  (admission)  For each EXTERNAL entry AT ITS CURRENTLY PINNED ref/sha,
                        check that the tag points to the pinned commit, then
-                       verify the same required predicate set fail-closed. Any
+                       verify the same required predicate set, for an artifact
+                       built from that commit, fail-closed. Any
                        failure exits non-zero. This is the rule catalog-admission
                        shares so "what must verify for an external entry" lives
                        in exactly one place.
@@ -45,6 +46,9 @@ EXTERNAL_KINDS = {"github", "url", "git-subdir"}
 DEFAULT_PREDICATES = "https://slsa.dev/provenance/v1"
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+GITHUB_URL_RE = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)(.+)", re.IGNORECASE)
+REPO_RE = re.compile(r"[A-Za-z0-9_-]+/(?!\.{1,2}$)[A-Za-z0-9._-]+")
 
 # Codex reads its own catalog. When a marketplace carries one, each re-pin moves
 # it in the SAME commit, so the two catalogs never pin different commits.
@@ -88,45 +92,65 @@ def log_notice(msg: str) -> None:
 # marketplace parsing + the PURE, testable re-pin
 # --------------------------------------------------------------------------- #
 def external_entries(marketplace: dict, own_repo: str | None = None) -> list[tuple[int, dict]]:
-    """Return (index, entry) for every external (object-source, sha-pinned) plugin.
+    """Return (index, entry) for every external (object-source) plugin.
 
-    Excludes a SELF-HOSTING entry — one whose `source.repo` is this marketplace's
-    OWN repo (a plugin's `.claude-plugin/marketplace.json` listing itself, always
-    current by definition and carrying no `sha` to pin). Without this, the hub's
-    full org scan matched every self-hosting plugin repo too (any repo with a
-    marketplace.json is a discover() target) and tried to re-pin a source with no
-    sha, crashing with "sha '' not found in entry" on every scheduled run.
+    Leaves out one case: an entry for this marketplace's OWN repo with neither
+    `ref` nor `sha` (a plugin repo's marketplace.json listing itself). It always
+    resolves to the current contents of that repo, so there is nothing to pin or
+    to verify, and nothing that the hub could re-pin. An own-repo entry that names
+    a `ref` or a `sha` can resolve to something else, and is treated as any other.
     """
-    # Normalize the same way source_repo() normalizes its own inputs (trim +
-    # strip trailing slash), case-folded — otherwise a caller passing
-    # "Owner/Repo/" (easy via a repository_dispatch client_payload) would fail
-    # to match and silently reintroduce the exact crash this exclusion fixes.
-    own_repo_norm = own_repo.strip().strip("/").casefold() if own_repo else None
+    own = own_repo.strip().strip("/").casefold() if own_repo else None
     out = []
     for i, plugin in enumerate(marketplace.get("plugins", [])):
         src = plugin.get("source")
         if not isinstance(src, dict) or src.get("source") not in EXTERNAL_KINDS:
             continue
-        if own_repo_norm and source_repo(src).casefold() == own_repo_norm:
+        if own and "ref" not in src and "sha" not in src and _repo_or_none(src) == own:
             continue
         out.append((i, plugin))
     return out
 
 
 def source_repo(src: dict) -> str:
-    """owner/repo for an external source — from `repo`, else parsed from `url`.
+    """owner/repo on github.com that an external source names.
 
-    claude marketplace `git-subdir`/`url` sources carry a git `url` (not a
-    `repo`); `github` sources carry `repo`. Accept both.
+    Claude Code reads `repo` for a `github` source and `url` for `url` and
+    `git-subdir`, and ignores the other field without a message. So when both are
+    given they must name the same repo; otherwise what is verified here need not be
+    what users get. `git-subdir` also accepts `owner/repo` in `url`, and older
+    catalogs give it a `repo` instead.
+    Raises ValueError when there is no single github.com repo to verify.
     """
-    r = src.get("repo")
-    if r:
-        return r.strip().strip("/")
-    # Normalize first (trim whitespace + trailing slashes), THEN drop a .git
-    # suffix — otherwise a `.../r.git/` form would leave `r.git`.
-    url = src.get("url", "").strip().rstrip("/")
-    url = url.removeprefix("https://github.com/").removeprefix("git@github.com:")
-    return url.removesuffix(".git").strip("/")
+    found = []
+    for field in ("repo", "url"):
+        value = src.get(field)
+        if value is None:
+            continue
+        # Trim FIRST, then drop `.git`; otherwise `.../r.git/` would leave `r.git`.
+        name = str(value).strip().rstrip("/")
+        if field == "url":
+            url = GITHUB_URL_RE.fullmatch(name)
+            if url:
+                name = url.group(1).removesuffix(".git")
+            elif src.get("source") != "git-subdir":
+                name = ""
+        if not REPO_RE.fullmatch(name):
+            raise ValueError(f"source {field} {value!r} does not name a github.com repository")
+        found.append(name)
+    if not found:
+        raise ValueError("source names no repository")
+    if found[0].casefold() != found[-1].casefold():
+        raise ValueError(f"source repo {src['repo']!r} and url {src['url']!r} do not name the same repository")
+    return found[0]
+
+
+def _repo_or_none(src: dict) -> str | None:
+    """Case-folded source_repo() for comparing, or None when it names no one repo."""
+    try:
+        return source_repo(src).casefold()
+    except ValueError:
+        return None
 
 
 def _entry_span(raw: str, plugin_name: str) -> tuple[int, int] | None:
@@ -248,7 +272,7 @@ def repin_companion(raw: str, src: dict, new_sha: str, new_ref: str) -> str:
     want = (source_repo(src).casefold(), source_path(src))
     matches = [
         p for _, p in external_entries(json.loads(raw))
-        if (source_repo(p["source"]).casefold(), source_path(p["source"])) == want
+        if (_repo_or_none(p["source"]), source_path(p["source"])) == want
     ]
     if not matches:
         raise ValueError(f"no entry for {want[0]} (path {want[1] or '.'!r}) in {CODEX_MARKETPLACE}")
@@ -362,8 +386,13 @@ def _summarize_verify(stdout: str) -> str:
     return "\n\n".join(blocks) if blocks else stdout.strip()
 
 
-def verify_subject(subject: str, repo: str, predicates: list[tuple[str, str | None]]) -> list[dict]:
+def verify_subject(subject: str, repo: str, commit: str,
+                   predicates: list[tuple[str, str | None]]) -> list[dict]:
     """Verify one subject (file path or oci ref) against each required predicate.
+
+    `--source-digest` holds the attestation to `commit`: gh compares it with the
+    source commit in the signing certificate, which GitHub fills in and the
+    workflow that built the artifact cannot change.
 
     Returns one record per predicate: {predicate, signer, ok, output}. Mirrors
     reusable-verify-gates.yml: one signer per check, --signer-workflow when the
@@ -372,7 +401,7 @@ def verify_subject(subject: str, repo: str, predicates: list[tuple[str, str | No
     results = []
     for predicate, signer in predicates:
         cmd = ["attestation", "verify", subject, "--repo", repo,
-               "--predicate-type", predicate, "--format", "json"]
+               "--source-digest", commit, "--predicate-type", predicate, "--format", "json"]
         if signer:
             cmd += ["--signer-workflow", signer]
         proc = gh(*cmd, check=False)
@@ -392,9 +421,11 @@ def verify_subject(subject: str, repo: str, predicates: list[tuple[str, str | No
     return results
 
 
-def verify_release(repo: str, tag: str, predicates: list[tuple[str, str | None]]) -> dict:
-    """Download a release's subjects and verify them. PASS iff some asset verifies
-    EVERY required predicate. Returns the evidence record used to gate + render.
+def verify_release(repo: str, tag: str, commit: str,
+                   predicates: list[tuple[str, str | None]]) -> dict:
+    """Download a release's subjects and verify them. PASS iff some asset, built
+    from `commit`, verifies EVERY required predicate. Returns the evidence record
+    used to gate + render.
     """
     with tempfile.TemporaryDirectory() as tmp:
         assets = download_release_assets(repo, tag, tmp)
@@ -402,7 +433,7 @@ def verify_release(repo: str, tag: str, predicates: list[tuple[str, str | None]]
             return {"ok": False, "reason": "no release assets to verify", "subject": None, "checks": []}
         checks: list[dict] = []
         for asset in assets:
-            checks = verify_subject(asset, repo, predicates)
+            checks = verify_subject(asset, repo, commit, predicates)
             if all(c["ok"] for c in checks):
                 return {
                     "ok": True,
@@ -413,7 +444,7 @@ def verify_release(repo: str, tag: str, predicates: list[tuple[str, str | None]]
         # None fully verified — report the last asset's checks as the evidence.
         return {
             "ok": False,
-            "reason": "no asset verified every required predicate",
+            "reason": f"no asset built from {commit} verified every required predicate",
             "subject": os.path.basename(assets[-1]),
             "digest": "sha256:" + sha256_file(assets[-1]),
             "checks": checks,
@@ -441,12 +472,12 @@ def render_pr_body(plugin_name: str, repo: str, old_ref: str, new_ref: str,
     # evidence even in a non-TTY context (plain output is suppressed headless).
     if evidence["checks"]:
         reverify = "\n".join(
-            f"gh attestation verify {subject} --repo {repo} --predicate-type {c['predicate']} --format json"
+            f"gh attestation verify {subject} --repo {repo} --source-digest {new_sha} --predicate-type {c['predicate']} --format json"
             + ("" if c["signer"].startswith("repo:") else f" \\\n  --signer-workflow {c['signer']}")
             for c in evidence["checks"]
         )
     else:
-        reverify = f"gh attestation verify {subject} --repo {repo} --predicate-type <predicate> --format json"
+        reverify = f"gh attestation verify {subject} --repo {repo} --source-digest {new_sha} --predicate-type <predicate> --format json"
     return f"""\
 Automated, **verify-first** re-pin of an external plugin to its latest attested release.
 
@@ -613,7 +644,7 @@ def mode_update(repo: str, marketplace_path: str, predicates: list[tuple[str, st
                 log_notice(f"{name}: {src_repo} has no published release — skipping")
                 continue
             tag = release.get("tag_name", "")
-            new_sha = tag_to_commit_sha(src_repo, tag)
+            new_sha = tag_to_commit_sha(src_repo, f"refs/tags/{tag}")
             if not new_sha:
                 log_warning(f"{name}: could not resolve {src_repo}@{tag} to a commit sha — skipping")
                 continue
@@ -621,7 +652,7 @@ def mode_update(repo: str, marketplace_path: str, predicates: list[tuple[str, st
                 log_notice(f"{name}: already at latest release {tag} ({new_sha[:12]}) — no change")
                 continue
 
-            evidence = verify_release(src_repo, tag, predicates)
+            evidence = verify_release(src_repo, tag, new_sha, predicates)
             if not evidence["ok"]:
                 log_warning(
                     f"{name}: release {tag} did NOT verify ({evidence.get('reason', 'failed')}) "
@@ -656,7 +687,12 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
     for _, plugin in entries:
         name = plugin.get("name", "?")
         src = plugin["source"]
-        src_repo = source_repo(src)
+        try:
+            src_repo = source_repo(src)
+        except ValueError as exc:
+            print(f"::error::{name}: {exc} — cannot verify (fail closed)")
+            failed = 1
+            continue
         # Verify the release artifact, which is keyed by TAG. Prefer the entry's
         # ref label; if it omits one, recover the tag from the pinned sha rather
         # than handing a bare commit sha to `gh release download`.
@@ -681,7 +717,7 @@ def mode_verify(repo: str, marketplace_path: str, predicates: list[tuple[str, st
                   f"but the entry pins {sha or '(unpinned)'} (fail closed)")
             failed = 1
             continue
-        evidence = verify_release(src_repo, tag, predicates)
+        evidence = verify_release(src_repo, tag, sha, predicates)
         if evidence["ok"]:
             log_notice(f"{name}: {src_repo}@{tag} attestations verified")
         else:

@@ -259,7 +259,7 @@ class ModeVerifyPin(unittest.TestCase):
     def test_tag_of_the_pinned_commit_passes(self):
         code, _, verified = self.run_verify({"refs/tags/v1.2.3": self.PIN})
         self.assertEqual(code, 0)
-        verified.assert_called_once_with("acme/widgets", "v1.2.3", [("p", None)])
+        verified.assert_called_once_with("acme/widgets", "v1.2.3", self.PIN, [("p", None)])
 
     def test_tag_of_another_commit_fails_and_names_both(self):
         code, out, verified = self.run_verify({"refs/tags/v1.2.3": NEW_SHA})
@@ -307,6 +307,138 @@ class ModeVerifyPin(unittest.TestCase):
         answers = {"repos/acme/widgets/git/ref/tags/v1.2.3": "3" * 40, "refs/tags/v1.2.3": self.PIN}
         code, _, _ = self.run_verify(answers)
         self.assertEqual(code, 0)
+
+
+class GhStandIn(unittest.TestCase):
+    """Both modes from the command line down, with a stand-in for `gh`.
+
+    acme/widgets has one release, v1.2.3, whose tag points to TAGGED and whose only
+    artifact was built from `built_from`. gitlab.com and other repos have nothing."""
+
+    TAGGED = "1" * 40
+
+    def run_mode(self, mode, source, built_from=TAGGED, own="own/marketplace"):
+        def gh(*args, **_):
+            def answer(code, out=""):
+                return SimpleNamespace(returncode=code, stdout=out, stderr="")
+
+            if args[0] == "api" and args[1] == "repos/acme/widgets/releases/latest":
+                return answer(0, '{"tag_name": "v1.2.3"}')
+            if args[0] == "api" and args[1] == "repos/acme/widgets/commits/refs/tags/v1.2.3":
+                return answer(0, self.TAGGED + "\n")
+            if args[0] == "api" and args[1] == "repos/acme/widgets/commits/v1.2.3":
+                return answer(0, "4" * 40 + "\n")  # a branch with the name of the tag
+            if args[:5] == ("release", "download", "v1.2.3", "--repo", "acme/widgets"):
+                with open(os.path.join(args[args.index("--dir") + 1], "widgets.tgz"), "w") as fh:
+                    fh.write("invented")
+                return answer(0)
+            if args[:2] == ("attestation", "verify"):
+                # As gh does: without --source-digest, any source commit is good.
+                wanted = args[args.index("--source-digest") + 1] if "--source-digest" in args else built_from
+                return answer(0 if wanted == built_from else 1, "[]")
+            return answer(1)
+
+        catalog = json.dumps({"plugins": [{"name": "widgets", "source": source}]}, indent=2)
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "mp.json"), "w", encoding="utf-8") as fh:
+                fh.write(catalog)
+            os.chdir(tmp)
+            try:
+                with patch.object(cu, "gh", side_effect=gh), patch.object(cu, "open_pr") as opened, \
+                     redirect_stdout(io.StringIO()) as out:
+                    code = cu.main(["--mode", mode, "--repo", own, "--marketplace", "mp.json"])
+            finally:
+                os.chdir(cwd)
+        return code, out.getvalue(), opened
+
+
+class OwnRepoEntry(GhStandIn):
+    OWN = {"source": "github", "repo": "acme/widgets"}
+
+    def test_pinned_own_entry_is_verified(self):
+        code, out, _ = self.run_mode("verify", {**self.OWN, "ref": "v1.2.3", "sha": NEW_SHA}, own="acme/widgets")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"but the entry pins {NEW_SHA}", out)
+
+    def test_own_entry_with_only_a_ref_or_only_a_sha_is_verified(self):
+        for pin in ({"ref": "v1.2.3"}, {"ref": "some-branch"}, {"sha": NEW_SHA}, {"sha": ""}):
+            with self.subTest(pin):
+                self.assertEqual(self.run_mode("verify", {**self.OWN, **pin}, own="acme/widgets")[0], 1)
+
+    def test_own_entry_pinned_to_its_release_passes(self):
+        code, out, _ = self.run_mode("verify", {**self.OWN, "ref": "v1.2.3", "sha": self.TAGGED}, own="acme/widgets")
+        self.assertEqual(code, 0, out)
+        self.assertIn("attestations verified", out)
+
+    def test_own_entry_with_nothing_to_pin_passes_in_both_modes(self):
+        for mode in ("verify", "update"):
+            with self.subTest(mode):
+                code, out, opened = self.run_mode(mode, self.OWN, own="acme/widgets")
+                self.assertEqual(code, 0, out)
+                self.assertNotIn("::warning::", out)
+                opened.assert_not_called()
+
+    def test_update_does_not_crash_on_an_own_entry_without_a_sha(self):
+        code, _, opened = self.run_mode("update", {**self.OWN, "ref": "v1.2.3"}, own="acme/widgets")
+        self.assertEqual(code, 0)
+        opened.assert_not_called()
+
+
+class TwoAddresses(GhStandIn):
+    PIN = {"ref": "v1.2.3", "sha": "1" * 40}
+    OTHER = ("https://github.com/acme/other.git", "https://gitlab.example/acme/widgets.git",
+             "https://github.com.example/acme/widgets", "acme/other")
+
+    def test_different_repositories_are_refused(self):
+        for kind in ("github", "url", "git-subdir"):
+            for url in self.OTHER:
+                with self.subTest(kind=kind, url=url):
+                    code, out, _ = self.run_mode(
+                        "verify", {"source": kind, "repo": "acme/widgets", "url": url, **self.PIN})
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("::error::widgets", out)
+
+    def test_different_repositories_are_not_repinned(self):
+        code, out, opened = self.run_mode("update", {
+            "source": "url", "repo": "acme/widgets", "url": self.OTHER[0], "ref": "v1", "sha": NEW_SHA})
+        self.assertEqual(code, 0)
+        self.assertIn("do not name the same repository", out)
+        opened.assert_not_called()
+
+    def test_two_spellings_of_one_repository_pass(self):
+        for url in ("https://github.com/Acme/Widgets.git", "git@github.com:acme/widgets.git", "acme/widgets"):
+            with self.subTest(url):
+                code, out, _ = self.run_mode(
+                    "verify", {"source": "git-subdir", "repo": "acme/widgets", "url": url, **self.PIN})
+                self.assertEqual(code, 0, out)
+
+
+class SourceCommit(GhStandIn):
+    """The artifact must be built from the commit that is pinned."""
+
+    SOURCE = {"source": "github", "repo": "acme/widgets", "ref": "v1.2.3"}
+
+    def test_artifact_of_another_commit_is_refused(self):
+        code, out, _ = self.run_mode("verify", {**self.SOURCE, "sha": self.TAGGED}, built_from="3" * 40)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"no asset built from {self.TAGGED}", out)
+
+    def test_artifact_of_the_pinned_commit_passes(self):
+        self.assertEqual(self.run_mode("verify", {**self.SOURCE, "sha": self.TAGGED})[0], 0)
+
+    def test_update_does_not_pin_a_release_built_from_another_commit(self):
+        _, out, opened = self.run_mode("update", {**self.SOURCE, "sha": NEW_SHA}, built_from="3" * 40)
+        self.assertIn("NOT re-pinning", out)
+        opened.assert_not_called()
+
+    def test_update_pins_the_commit_of_the_tag(self):
+        # Not of the branch with the same name.
+        _, out, opened = self.run_mode("update", {**self.SOURCE, "sha": NEW_SHA})
+        opened.assert_called_once()
+        files, body = opened.call_args.args[2], opened.call_args.args[4]
+        self.assertEqual(json.loads(files["mp.json"])["plugins"][0]["source"]["sha"], self.TAGGED, out)
+        self.assertIn(f"--source-digest {self.TAGGED}", body)
 
 
 class BranchSlug(unittest.TestCase):
@@ -497,6 +629,18 @@ class SourceRepo(unittest.TestCase):
     def test_url_trailing_slash_and_git(self):
         self.assertEqual(cu.source_repo({"url": "https://github.com/o/r.git/"}), "o/r")
         self.assertEqual(cu.source_repo({"repo": " o/r/ "}), "o/r")
+
+    def test_ssh_urls_and_shorthand(self):
+        self.assertEqual(cu.source_repo({"url": "git@github.com:o/r.git"}), "o/r")
+        self.assertEqual(cu.source_repo({"url": "ssh://git@github.com/o/r"}), "o/r")
+        self.assertEqual(cu.source_repo({"source": "git-subdir", "url": "o/r"}), "o/r")
+
+    def test_what_names_no_github_repo_is_refused(self):
+        for src in ({}, {"repo": ""}, {"repo": "o/.."}, {"repo": "o/r/../../a/b"}, {"repo": "https://github.com/o/r"},
+                    {"url": "https://gitlab.com/o/r"}, {"url": "https://github.com/o/r/tree"},
+                    {"source": "url", "url": "o/r"}, {"url": 1}):
+            with self.subTest(src), self.assertRaises(ValueError):
+                cu.source_repo(src)
 
 
 
