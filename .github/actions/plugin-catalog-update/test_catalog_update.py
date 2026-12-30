@@ -4,7 +4,6 @@
 import io
 import json
 import os
-import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -289,27 +288,24 @@ class ModeVerifyPin(unittest.TestCase):
 
     def test_entry_without_a_ref_is_verified_by_the_tag_of_its_commit(self):
         catalog = FIXTURE.replace('        "ref": "v1.2.3",\n', "")
-        commits = {"v2.0.0": NEW_SHA, "v1.2.3": self.PIN, "refs/tags/v1.2.3": self.PIN}
+        commits = {"refs/tags/v2.0.0": NEW_SHA, "refs/tags/v1.2.3": self.PIN}
+        code, _, verified = self.run_verify(commits, catalog, ("v2.0.0", "v1.2.3"))
+        self.assertEqual(code, 0)
+        self.assertEqual(verified.call_args.args[1], "v1.2.3")
+
+    def test_entry_without_a_ref_ignores_a_branch_named_like_another_release(self):
+        catalog = FIXTURE.replace('        "ref": "v1.2.3",\n', "")
+        commits = {"v2.0.0": self.PIN, "refs/tags/v2.0.0": NEW_SHA, "refs/tags/v1.2.3": self.PIN}
         code, _, verified = self.run_verify(commits, catalog, ("v2.0.0", "v1.2.3"))
         self.assertEqual(code, 0)
         self.assertEqual(verified.call_args.args[1], "v1.2.3")
 
     def test_annotated_tag_passes(self):
-        # A real annotated tag: its own object id differs from the commit's.
-        with tempfile.TemporaryDirectory() as tmp:
-            def git(*args):
-                return subprocess.run(
-                    ["git", "-C", tmp, "-c", "user.name=T", "-c", "user.email=t@example.invalid",
-                     "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
-                    check=True, capture_output=True, text=True).stdout.strip()
-            git("init", "-q")
-            git("commit", "-q", "--allow-empty", "-m", "one")
-            git("tag", "-a", "v1.2.3", "-m", "release")
-            commit = git("rev-parse", "HEAD")
-            self.assertNotEqual(git("rev-parse", "refs/tags/v1.2.3"), commit)
-            # GitHub's commits endpoint answers with the commit, not the tag object.
-            answered = git("rev-parse", "refs/tags/v1.2.3^{commit}")
-        code, _, _ = self.run_verify({"refs/tags/v1.2.3": answered}, FIXTURE.replace(self.PIN, commit))
+        # What GitHub answers for an annotated tag: the ref endpoint gives the id of
+        # the tag object, `commits/tags/<tag>` finds nothing, and only
+        # `commits/refs/tags/<tag>` gives the commit.
+        answers = {"repos/acme/widgets/git/ref/tags/v1.2.3": "3" * 40, "refs/tags/v1.2.3": self.PIN}
+        code, _, _ = self.run_verify(answers)
         self.assertEqual(code, 0)
 
 

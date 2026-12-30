@@ -288,7 +288,7 @@ def release_tag_for_sha(repo: str, sha: str) -> str | None:
     """
     proc = gh("api", "--paginate", f"repos/{repo}/releases", "--jq", ".[].tag_name", check=False)
     for tag in proc.stdout.split():
-        if tag_to_commit_sha(repo, tag) == sha:
+        if tag_to_commit_sha(repo, f"refs/tags/{tag}") == sha:
             return tag
     return None
 
