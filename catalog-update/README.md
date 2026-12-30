@@ -52,8 +52,8 @@ Opt out by uninstalling the App, or by adding the `owner/repo` to
 The target repo's fail-closed `catalog-admission` gate re-verifies on the PR and
 is the merge control; the PR auto-merges once it and the required gates are green.
 In `mode: verify` the action first checks that the entry's `ref` is a tag that points
-to its pinned `sha`; without a `ref` it finds the release by the `sha`. So the release
-it verifies is the one that users install. A gate gets this check once the commit of
+to its pinned `sha`; without a `ref` it finds the release by the `sha`. Then it
+verifies the attestations of that release. A gate gets this check once the commit of
 the action that it pins has it.
 
 ## Required predicates
